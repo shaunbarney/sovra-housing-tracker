@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Homes</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Homes</h1>
+      <p class="muted">Save a home or an area value in the chat on this page. Ask what matches, then ask for one recommendation. It stays saved on this computer.</p>
+    </header>
+    <p id="status" role="status">Loading your saved homes…</p>
+    <p id="error" role="alert"></p>
+    <section id="housing-saved-list" aria-label="Saved homes">
+      <h2>Properties</h2>
+      <ul id="properties"></ul>
+      <h2>Area values</h2>
+      <ul id="areas"></ul>
+      <h2>Matches</h2>
+      <p id="matches" class="muted">No saved property matches yet.</p>
+    </section>
+    <section id="housing-recommendation" aria-live="polite">
+      <h2>Recommendation</h2>
+      <p id="recommendation-text">No recommendation yet.</p>
+    </section>
+    <p id="notice" class="muted"></p>
+    <div class="chat">
+      <label for="housing-chat-input">Housing chat
+        <input id="housing-chat-input" type="text" maxlength="400" autocomplete="off" placeholder="save property Oak Cottage in Riverside at 420000">
+      </label>
+      <button id="housing-chat-send" type="button">Send</button>
+    </div>
+  </main>
+</body>
+</html>

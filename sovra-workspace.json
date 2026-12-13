@@ -1,0 +1,12 @@
+{
+  "api_version": 3,
+  "title": "Track homes",
+  "description": "Save homes and area values, see which saved homes match, and read one recommendation. The page has its own chat and keeps what you save.",
+  "entry": "workspace/index.html",
+  "state_version": 1,
+  "assets": {
+    "workspace/app.js": "c02aec79caf614f2eb6d9afff5a5c85f0f0955737c11c9e1551c620f1f51b03d",
+    "workspace/index.html": "f47028fa292dc3124ac9cadd5871ddc43cf76245811be3dca9631ea4c5ca83d1",
+    "workspace/styles.css": "98491a88fd9fe4ac2e732f6ba996d07211a95b4878ec491d29cfbf1e1aabf1c3"
+  }
+}

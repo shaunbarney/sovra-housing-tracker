@@ -1,0 +1,52 @@
+# Checks that Sovra's "Add from GitHub" adds this repository with nothing left out.
+name: Check plugin
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Get this plugin
+        uses: actions/checkout@v4
+        with:
+          path: plugin
+
+      - name: Check the page files and the saved-home logic
+        working-directory: plugin
+        run: |
+          python3 tools/update-workspace.py --check
+          node --test
+
+      - name: Get Sovra's plugin checker
+        uses: actions/checkout@v4
+        with:
+          repository: Sovra-AI/SovraHarness
+          ref: main
+          path: sovra
+
+      - name: Install the Rust version Sovra uses
+        working-directory: sovra
+        run: rustup toolchain install --profile minimal
+
+      - name: Reuse earlier builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: sovra
+
+      - name: Check the plugin
+        working-directory: sovra
+        run: >-
+          cargo run --locked --quiet -p sovra-skills --example check_repository --
+          "$GITHUB_WORKSPACE/plugin" "$GITHUB_REPOSITORY"
