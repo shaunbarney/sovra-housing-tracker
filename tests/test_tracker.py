@@ -1,6 +1,8 @@
 from datetime import datetime, timezone
 from email.message import Message
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -9,6 +11,7 @@ from urllib.error import HTTPError
 from tracker.__main__ import refresh
 from tracker.companion import PLUGIN_ID, compact, plugin_enabled, sync_watches
 from tracker.provider import Bayut, FeedError, Listing, ListingUnavailable, Scan, retry_delay
+from tracker.service import SERVICE, install
 from tracker.store import open_store, scanner_lock, snapshot, track
 
 
@@ -280,6 +283,38 @@ class ProviderTest(unittest.TestCase):
         self.assertTrue(empty.complete)
         self.assertEqual(empty.listings, ())
         self.assertFalse(limited.complete)
+
+
+class ScannerServiceTest(unittest.TestCase):
+    def test_replacing_a_key_restarts_the_scanner_and_preserves_history(self):
+        self.enterContext(patch("tracker.service.sys.platform", "linux"))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        app, data = root / "app", root / "data"
+        (app / "plugins").mkdir(parents=True)
+        calls = []
+
+        def run(command, check, input=None):
+            self.assertTrue(check)
+            calls.append(command)
+            if command[0] == "systemd-creds":
+                Path(command[-1]).write_bytes(b"encrypted:" + input)
+
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(root), "SOVRA_HOUSING_API_KEY": "old-key"}):
+            with patch("tracker.service.subprocess.run", side_effect=run):
+                install(data, app, PLUGIN_ID, 10, 6)
+                encrypted = data / "housing-api-key.cred"
+                self.assertEqual(encrypted.read_bytes(), b"encrypted:old-key")
+                database = data / "housing.sqlite3"
+                database.write_bytes(b"existing listing history")
+                with patch.dict(os.environ, {"SOVRA_HOUSING_API_KEY": "new-key"}):
+                    install(data, app, PLUGIN_ID, 10, 6, replace_key=True)
+            self.assertEqual(calls[-1], ["systemctl", "--user", "restart", SERVICE])
+            self.assertEqual(encrypted.read_bytes(), b"encrypted:new-key")
+            self.assertEqual(database.read_bytes(), b"existing listing history")
+            with patch("tracker.service.subprocess.run", side_effect=subprocess.CalledProcessError(1, "systemd-creds")):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    install(data, app, PLUGIN_ID, 10, 6, replace_key=True)
+            self.assertEqual(encrypted.read_bytes(), b"encrypted:new-key")
 
 
 if __name__ == "__main__":

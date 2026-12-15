@@ -110,10 +110,13 @@ def arguments():
         watch = commands.add_parser(name)
         watch.add_argument("area", nargs="+")
         watch.add_argument("--purpose", choices=("buy", "rent"), default="buy")
-    for name in ("scan", "run", "install-service"):
-        scan = commands.add_parser(name)
+    scan_once = commands.add_parser("scan")
+    scan_loop = commands.add_parser("run")
+    service = commands.add_parser("install-service", help="Set up the Linux background scanner.")
+    for scan in (scan_once, scan_loop, service):
         scan.add_argument("--max-pages", type=page_limit, default=10)
         scan.add_argument("--recheck-limit", type=detail_budget, default=6)
+    service.add_argument("--replace-key", action="store_true", help="Replace the encrypted provider key and restart the scanner.")
     commands.add_parser("export")
     return parser.parse_args()
 
@@ -125,7 +128,7 @@ def main():
     if opts.command == "install-service":
         sovra_data = (opts.sovra_data or app_data()).expanduser().resolve()
         paths(sovra_data, opts.plugin_id)
-        install(folder, sovra_data, opts.plugin_id, opts.max_pages, opts.recheck_limit)
+        install(folder, sovra_data, opts.plugin_id, opts.max_pages, opts.recheck_limit, opts.replace_key)
         return 0
     folder.mkdir(parents=True, exist_ok=True)
     destination = folder / "housing-snapshot.json"

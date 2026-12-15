@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Replace an expired key and restart the Linux scanner while keeping listing history.
 - Count asking-price changes in every watched area that sees them while keeping one listing history.
 - Preserve scan trends and recent listing price changes in large dashboard snapshots.
 - Show missing daily scans separately from an inactive scanner.

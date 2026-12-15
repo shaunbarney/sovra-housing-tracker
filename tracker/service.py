@@ -58,7 +58,7 @@ def unit(root, python, data, sovra_data, plugin_id, encrypted, max_pages, rechec
     ])
 
 
-def install(data, sovra_data, plugin_id, max_pages, recheck_limit):
+def install(data, sovra_data, plugin_id, max_pages, recheck_limit, replace_key=False):
     if not sys.platform.startswith("linux"):
         raise ValueError("Install-service requires Linux with a systemd user session.")
     if not (sovra_data / "plugins").is_dir():
@@ -68,11 +68,12 @@ def install(data, sovra_data, plugin_id, max_pages, recheck_limit):
     encrypted = data / (CREDENTIAL + ".cred")
     root = Path(__file__).resolve().parent.parent
     contents = unit(root, Path(sys.executable), data, sovra_data, plugin_id, encrypted, max_pages, recheck_limit)
-    if service_path.is_symlink() or encrypted.is_symlink():
-        raise ValueError("The scanner unit and encrypted key must be regular files.")
+    for path in (service_path, encrypted):
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise ValueError("The scanner unit and encrypted key must be regular files.")
     if service_path.exists() and service_path.read_text() != contents:
         raise ValueError("A different scanner service is installed. Disable and move its unit before changing settings.")
-    if not encrypted.is_file():
+    if replace_key or not encrypted.is_file():
         supplied = os.environ.get("SOVRA_HOUSING_API_KEY") or getpass.getpass("RapidAPI key: ")
         Bayut(supplied, max_pages)
         data.mkdir(parents=True, exist_ok=True)
@@ -88,5 +89,9 @@ def install(data, sovra_data, plugin_id, max_pages, recheck_limit):
         with service_path.open("x") as stream:
             stream.write(contents)
     subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
-    subprocess.run(["systemctl", "--user", "enable", "--now", SERVICE], check=True)
+    if replace_key:
+        subprocess.run(["systemctl", "--user", "enable", SERVICE], check=True)
+        subprocess.run(["systemctl", "--user", "restart", SERVICE], check=True)
+    else:
+        subprocess.run(["systemctl", "--user", "enable", "--now", SERVICE], check=True)
     print("Daily housing scanner started. Leave the user session active for background scans.")

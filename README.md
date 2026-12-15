@@ -39,7 +39,10 @@ python3 -m tracker install-service
 
 It stores the key as an encrypted systemd credential, under `~/.sovra-housing`
 by default. Check progress with
-`journalctl --user -u sovra-housing.service -n 30`. Stop the scanner and turn off
+`journalctl --user -u sovra-housing.service -n 30`. When replacing an expired
+key, run `python3 -m tracker install-service --replace-key` with the same scanner
+settings to save the new key and restart. Your listing history stays in place.
+Stop the scanner and turn off
 automatic startup with `systemctl --user disable --now sovra-housing.service`.
 The computer and user service need to be running for scans to happen. Turning off the plugin in Sovra stops future scans from a connected companion. After a
 period offline, it scans the current Abu Dhabi calendar day when it next runs.
