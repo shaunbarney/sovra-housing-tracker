@@ -152,6 +152,44 @@ class TrackingTest(unittest.TestCase):
         self.assertEqual([watch["area"] for watch in preview["watches"]], ["Abu Dhabi", "Dubai"])
         self.assertEqual([watch["runs"][0]["status"] for watch in preview["watches"]], ["sample", "sample"])
 
+    def test_full_watchlist_keeps_recent_scans_and_individual_price_changes(self):
+        import json
+        from datetime import date, timedelta
+
+        dates = [(date(2026, 9, 17) + timedelta(days=index)).isoformat() for index in range(90)]
+        runs = [
+            {"day": day, "seen": day + "T06:00:00.000000+00:00", "status": "sample",
+             "total": 1000, "observed": 350, "median_price": 4_025_000, "new_count": 49,
+             "change_count": 36, "detail_count": 6, "detail_error": None, "error": None}
+            for day in dates
+        ]
+        prices = [{"seen": day + "T06:00:00.000000+00:00", "price": 1_100_000 - index * 50}
+                  for index, day in enumerate(dates[-30:])]
+        listings = [
+            {"source": "bayut", "external_id": str(index), "title": "منزل في أبو ظبي " * 9,
+             "price": prices[-1]["price"], "first_seen": dates[0], "last_seen": dates[-1],
+             "prices": prices}
+            for index in range(100)
+        ]
+        view = {"format": "sovra-housing/v1", "watches": [
+            {"area": f"District {index}", "purpose": "buy", "active": 1,
+             "listing_count": 1000, "runs": runs, "listings": listings}
+            for index in range(12)
+        ]}
+        payload = compact(view)
+        self.assertLessEqual(len(payload), 65536)
+        preview = json.loads(payload)
+        self.assertTrue(preview["preview_limited"])
+        self.assertEqual(len(preview["watches"]), 12)
+        for watch in preview["watches"]:
+            self.assertGreaterEqual(len(watch["runs"]), 7)
+            self.assertEqual(watch["runs"][-1], runs[-1])
+            self.assertEqual(watch["listing_count"], 1000)
+            self.assertGreaterEqual(len(watch["listings"][0]["prices"]), 2)
+            self.assertEqual(watch["listings"][0]["prices"][-1], prices[-1])
+        self.assertEqual(len(view["watches"][0]["listings"]), 100)
+        self.assertEqual(len(view["watches"][0]["listings"][0]["prices"]), 30)
+
 
 class FixtureBayut(Bayut):
     def __init__(self, pages, max_pages=10):

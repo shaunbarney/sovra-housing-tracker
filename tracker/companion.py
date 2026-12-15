@@ -91,29 +91,31 @@ def sync_watches(db, path):
 
 def compact(snapshot):
     """Allocate display space fairly across watches; leave history in SQLite."""
-    def encode():
-        return json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")).encode()
+    def encode(value):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
 
-    watches = snapshot["watches"]
-    payload = encode()
+    payload = encode(snapshot)
     if len(payload) <= MAX_BYTES:
         return payload
-    snapshot["preview_limited"] = True
-    for per_watch in (20, 10, 5, 2, 0):
-        for watch in watches:
-            del watch["listings"][per_watch:]
-            for listing in watch["listings"]:
-                del listing["prices"][:-8]
-        payload = encode()
-        if len(payload) <= MAX_BYTES:
-            return payload
-    for per_watch in (45, 22, 10, 5, 1, 0):
-        for watch in watches:
-            if per_watch:
-                del watch["runs"][:-per_watch]
-            else:
-                watch["runs"].clear()
-        payload = encode()
+
+    # Keep a chart and individual prices for each area whenever both can fit.
+    limits = (
+        (90, 20, 8), (60, 12, 8), (45, 8, 6), (30, 6, 4), (22, 5, 4),
+        (14, 4, 3), (7, 3, 3), (3, 2, 2), (1, 1, 2), (1, 0, 0),
+    )
+    for runs, listings, prices in limits:
+        preview = dict(snapshot, preview_limited=True, watches=[
+            dict(
+                watch,
+                runs=watch["runs"][-runs:],
+                listings=[
+                    dict(listing, prices=listing["prices"][-prices:])
+                    for listing in watch["listings"][:listings]
+                ],
+            )
+            for watch in snapshot["watches"]
+        ])
+        payload = encode(preview)
         if len(payload) <= MAX_BYTES:
             return payload
     raise ValueError("There are too many watches for the Sovra snapshot.")

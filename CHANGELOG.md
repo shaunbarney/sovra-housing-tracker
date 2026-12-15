@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Preserve scan trends and recent listing price changes in large dashboard snapshots.
 - Show missing daily scans separately from an inactive scanner.
 - Wait for the listing provider's retry window across all watches after a rate limit.
 - Pause the connected scanner when the housing plugin is switched off in Sovra.

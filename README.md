@@ -75,7 +75,8 @@ directory.
   IDs are kept separately because they can refer to different units. A listing
   can drop out of the results and still remain in your history.
 - The local SQLite database keeps the scan and price history. The dashboard
-  shows a bounded preview. Failed scans are labelled and preserve the prior
+  shares its preview space across areas, scan trends and individual price
+  changes. Failed scans are labelled and preserve the prior
   price observations. The dashboard flags missing scans after 1 a.m. Abu Dhabi
   time, and flags stale scanner updates separately. Empty results have no
   median.
