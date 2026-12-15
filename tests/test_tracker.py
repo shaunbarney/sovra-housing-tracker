@@ -68,6 +68,24 @@ class TrackingTest(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT count(*) FROM listings").fetchone()[0], 1)
         self.assertEqual(self.db.execute("SELECT count(*) FROM prices").fetchone()[0], 1)
         self.assertEqual([x["listing_count"] for x in snapshot(self.db)["watches"]], [1, 1])
+        self.feed.result = Scan("bayut", (Listing("123", "Marina apartment", 850_000),), 1, True)
+        self.refresh(at(13))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM prices").fetchone()[0], 2)
+        self.assertEqual([x["runs"][-1]["change_count"] for x in snapshot(self.db)["watches"]], [1, 1])
+        self.refresh(at(14))
+        self.assertEqual([x["runs"][-1]["change_count"] for x in snapshot(self.db)["watches"]], [0, 0])
+
+    def test_legacy_sighting_retains_its_price_baseline(self):
+        track(self.db, "Abu Dhabi", "buy")
+        self.refresh(at(12))
+        with self.db:
+            self.db.execute("ALTER TABLE sightings DROP COLUMN last_price")
+        self.feed.result = Scan("bayut", (Listing("123", "Marina apartment", 850_000),), 1, True)
+        with open_store(self.folder / "housing.sqlite3") as upgraded:
+            self.assertTrue(refresh(upgraded, self.feed, at(13), lambda _: None))
+            watch = snapshot(upgraded)["watches"][0]
+            self.assertEqual(watch["runs"][-1]["change_count"], 1)
+            self.assertEqual([event["price"] for event in watch["listings"][0]["prices"]], [900_000, 850_000])
 
     def test_sample_and_failure_preserve_previously_observed_listings_and_recover(self):
         track(self.db, "Abu Dhabi", "buy")

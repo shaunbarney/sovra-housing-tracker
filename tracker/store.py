@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS sightings (
     purpose TEXT NOT NULL,
     first_seen TEXT NOT NULL,
     last_seen TEXT NOT NULL,
+    last_price INTEGER CHECK (last_price > 0),
     PRIMARY KEY (watch_id, source, external_id, purpose),
     FOREIGN KEY (source, external_id, purpose) REFERENCES listings
 );
@@ -86,6 +87,10 @@ def open_store(path):
     connection.execute("PRAGMA foreign_keys = ON")
     connection.execute("PRAGMA journal_mode = WAL")
     connection.executescript(SCHEMA)
+    with connection:
+        connection.execute("BEGIN IMMEDIATE")
+        if not any(column["name"] == "last_price" for column in connection.execute("PRAGMA table_info(sightings)")):
+            connection.execute("ALTER TABLE sightings ADD COLUMN last_price INTEGER CHECK (last_price > 0)")
     return closing(connection)
 
 
@@ -178,16 +183,27 @@ def record(db, watch, day, seen, scan, checked=(), detail_error=None):
                         VALUES (?, ?, ?, ?, ?)""",
                         (*key, seen, listing.price),
                     )
-                    change_count += previous is not None
-            result = db.execute(
-                """INSERT OR IGNORE INTO sightings VALUES (?, ?, ?, ?, ?, ?)""",
-                (watch["id"], *key, seen, seen),
-            )
-            new_count += result.rowcount
-            db.execute(
-                """UPDATE sightings SET last_seen = max(last_seen, ?)
+            prior_sighting = db.execute(
+                """SELECT last_seen, coalesce(last_price, (
+                    SELECT price FROM prices p
+                    WHERE p.source = s.source AND p.external_id = s.external_id
+                    AND p.purpose = s.purpose AND p.seen <= s.last_seen
+                    ORDER BY id DESC LIMIT 1
+                )) AS last_price FROM sightings s
                 WHERE (watch_id, source, external_id, purpose) = (?, ?, ?, ?)""",
-                (seen, watch["id"], *key),
+                (watch["id"], *key),
+            ).fetchone()
+            if prior_sighting is None:
+                new_count += 1
+            elif seen >= prior_sighting["last_seen"] and prior_sighting["last_price"] is not None:
+                change_count += prior_sighting["last_price"] != listing.price
+            db.execute(
+                """INSERT INTO sightings (watch_id, source, external_id, purpose, first_seen, last_seen, last_price)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (watch_id, source, external_id, purpose) DO UPDATE SET
+                    last_seen = excluded.last_seen, last_price = excluded.last_price
+                    WHERE excluded.last_seen >= sightings.last_seen""",
+                (watch["id"], *key, seen, seen, listing.price),
             )
         prices = [listing.price for listing in scan.listings]
         db.execute(

@@ -74,6 +74,8 @@ directory.
   Expand **Price history** to see observed changes. Distinct ads with different
   IDs are kept separately because they can refer to different units. A listing
   can drop out of the results and still remain in your history.
+- Each area counts changes relative to its own last observed price. Overlapping
+  areas can both show the change and share one listing and price history.
 - The local SQLite database keeps the scan and price history. The dashboard
   shares its preview space across areas, scan trends and individual price
   changes. Failed scans are labelled and preserve the prior
