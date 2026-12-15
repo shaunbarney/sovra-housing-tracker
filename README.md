@@ -25,7 +25,9 @@ The companion needs Python 3.11 or newer and a key for the
 It uses the Bayut source with the provider's area lookup. Verify the plan's
 request quota before increasing coverage. The collector uses up to 10 search
 pages and 6 earlier listing checks per watch on a successful daily scan by
-default. Retries can use additional requests.
+default. Retries can use additional requests. If the provider limits requests,
+the scanner waits for its retry window before requesting any other area or
+listing.
 
 Run the following inside a permanent local checkout. On Linux with systemd
 user credential encryption, this asks for your key in the terminal, starts the

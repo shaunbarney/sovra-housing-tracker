@@ -4,12 +4,15 @@ import json
 import re
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 HOST = "uae-real-estate-api.p.rapidapi.com"
 MAX_BODY = 2_000_000
+DEFAULT_COOLDOWN = 900
 
 
 class FeedError(Exception):
@@ -52,6 +55,20 @@ def integer(value, name):
     return value
 
 
+def retry_delay(header, now):
+    if not header:
+        return DEFAULT_COOLDOWN
+    if re.fullmatch(r"[0-9]{1,10}", header.strip()):
+        return max(1, int(header))
+    try:
+        deadline = parsedate_to_datetime(header)
+        if deadline.tzinfo is None:
+            deadline = deadline.replace(tzinfo=timezone.utc)
+        return max(1, (deadline - now).total_seconds())
+    except (TypeError, ValueError, OverflowError):
+        return DEFAULT_COOLDOWN
+
+
 def bayut_listing(item):
     if not isinstance(item, dict):
         raise FeedError("The source returned a malformed listing.")
@@ -71,6 +88,8 @@ class Bayut:
         self.key = key
         self.max_pages = max_pages
         self.opener = build_opener(NoRedirect())
+        self.cooldown_until = 0
+        self.cooldown_reason = ""
 
     def page(self, area, purpose, number):
         parameters = {
@@ -102,6 +121,8 @@ class Bayut:
         return listing
 
     def request(self, endpoint, parameters):
+        if time.monotonic() < self.cooldown_until:
+            raise FeedError(self.cooldown_reason)
         request = Request(f"https://{HOST}/{endpoint}?{urlencode(parameters)}", headers={
             "x-rapidapi-key": self.key,
             "x-rapidapi-host": HOST,
@@ -116,13 +137,19 @@ class Bayut:
                 return json.loads(body)
             except HTTPError as error:
                 status = error.code
+                retry_after = error.headers.get("Retry-After") if error.headers is not None else None
                 error.close()
                 if status in (404, 410) and endpoint == "property-details":
                     raise ListingUnavailable("The source no longer returned this listing.") from None
                 if status in (401, 403):
-                    raise FeedError("The listing source refused the key or subscription.") from None
+                    self.cooldown_until = time.monotonic() + DEFAULT_COOLDOWN
+                    self.cooldown_reason = "The listing source refused the key or subscription."
+                    raise FeedError(self.cooldown_reason) from None
                 if status == 429:
-                    raise FeedError("The listing source rate limit was reached.") from None
+                    delay = retry_delay(retry_after, datetime.now(timezone.utc))
+                    self.cooldown_until = time.monotonic() + delay
+                    self.cooldown_reason = "The listing source rate limit was reached. The scanner will retry later."
+                    raise FeedError(self.cooldown_reason) from None
                 if status < 500 or attempt == 2:
                     raise FeedError(f"The listing source returned HTTP {status}.") from None
             except (URLError, TimeoutError, OSError):

@@ -1,11 +1,14 @@
 from datetime import datetime, timezone
+from email.message import Message
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 
 from tracker.__main__ import refresh
 from tracker.companion import PLUGIN_ID, compact, plugin_enabled, sync_watches
-from tracker.provider import Bayut, FeedError, Listing, ListingUnavailable, Scan
+from tracker.provider import Bayut, FeedError, Listing, ListingUnavailable, Scan, retry_delay
 from tracker.store import open_store, scanner_lock, snapshot, track
 
 
@@ -167,6 +170,34 @@ def source_page(number, pages, count, prices):
 
 
 class ProviderTest(unittest.TestCase):
+    def test_provider_requests_share_the_rate_limit_across_areas_and_detail_checks(self):
+        provider = Bayut("fixture-key")
+        headers = Message()
+        headers["Retry-After"] = "120"
+        rate_limited = HTTPError("https://example.invalid", 429, "Limit", headers, None)
+        response = Mock()
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        response.read.return_value = b'{"success":true}'
+        provider.opener.open = Mock(side_effect=[rate_limited, response])
+
+        with patch("tracker.provider.time.monotonic", return_value=1000):
+            with self.assertRaisesRegex(FeedError, "rate limit"):
+                provider.page("Abu Dhabi", "buy", 1)
+        with patch("tracker.provider.time.monotonic", return_value=1119):
+            with self.assertRaisesRegex(FeedError, "rate limit"):
+                provider.page("Dubai", "rent", 1)
+            with self.assertRaisesRegex(FeedError, "rate limit"):
+                provider.details("123", "buy")
+        self.assertEqual(provider.opener.open.call_count, 1)
+        with patch("tracker.provider.time.monotonic", return_value=1120):
+            self.assertEqual(provider.page("Dubai", "rent", 1), {"success": True})
+        self.assertEqual(provider.opener.open.call_count, 2)
+
+    def test_retry_after_accepts_http_dates_and_falls_back_for_bad_headers(self):
+        self.assertEqual(retry_delay("Sat, 12 Dec 2026 04:10:00 GMT", at(12)), 600)
+        self.assertEqual(retry_delay("unexpected", at(12)), 900)
+
     def test_overlap_across_pages_is_deduplicated_and_coverage_is_a_sample(self):
         provider = FixtureBayut([
             source_page(1, 2, 4, [("1", 100), ("2", 200)]),
