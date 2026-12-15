@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Pause the connected scanner when the housing plugin is switched off in Sovra.
 - Follow sale or annual rent asking prices in an area with a daily companion scanner.
 - Keep one record for each listing and record new price observations only when the asking price changes.
 - Explore median prices, scan coverage, individual asking price history and previous saved homes in the Sovra sandbox.

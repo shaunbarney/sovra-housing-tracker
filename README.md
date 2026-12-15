@@ -39,7 +39,7 @@ It stores the key as an encrypted systemd credential, under `~/.sovra-housing`
 by default. Check progress with
 `journalctl --user -u sovra-housing.service -n 30`. Stop the scanner and turn off
 automatic startup with `systemctl --user disable --now sovra-housing.service`.
-The computer and user service need to be running for scans to happen. After a
+The computer and user service need to be running for scans to happen. Turning off the plugin in Sovra stops future scans from a connected companion. After a
 period offline, it scans the current Abu Dhabi calendar day when it next runs.
 
 For a foreground run on Linux, macOS or Windows, set

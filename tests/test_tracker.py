@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 from tracker.__main__ import refresh
-from tracker.companion import compact, sync_watches
+from tracker.companion import PLUGIN_ID, compact, plugin_enabled, sync_watches
 from tracker.provider import Bayut, FeedError, Listing, ListingUnavailable, Scan
 from tracker.store import open_store, scanner_lock, snapshot, track
 
@@ -96,6 +96,21 @@ class TrackingTest(unittest.TestCase):
         self.refresh(at(14), detail_limit=1)
         watch = snapshot(self.db)["watches"][0]
         self.assertEqual(watch["listing_count"], 2)
+
+    def test_companion_runs_only_for_the_enabled_package(self):
+        from json import dumps
+        library = self.folder / "plugins.json"
+        entries = [{"entry": {"id": "io.github.example.other"}, "enabled": True}]
+        self.assertFalse(plugin_enabled(self.folder, PLUGIN_ID))
+        housing = {"entry": {"id": PLUGIN_ID}, "enabled": False}
+        library.write_text(dumps({"installed": [*entries, housing]}))
+        self.assertFalse(plugin_enabled(self.folder, PLUGIN_ID))
+        housing["enabled"] = True
+        library.write_text(dumps({"installed": [*entries, housing]}))
+        self.assertTrue(plugin_enabled(self.folder, PLUGIN_ID))
+        library.write_text('{"installed":')
+        with self.assertRaisesRegex(ValueError, "could not be checked"):
+            plugin_enabled(self.folder, PLUGIN_ID)
 
     def test_workspace_pause_is_persisted_and_is_scoped_by_purpose(self):
         from json import dumps

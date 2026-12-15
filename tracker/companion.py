@@ -34,6 +34,26 @@ def paths(data, plugin_id):
     )
 
 
+def plugin_enabled(directory, plugin_id):
+    """Honor the switch in Sovra's local plugin library before scanning."""
+    path = directory / "plugins.json"
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise ValueError
+        with path.open("rb") as stream:
+            raw = stream.read(8 * 1024 * 1024 + 1)
+        if len(raw) > 8 * 1024 * 1024:
+            raise ValueError
+        installed = json.loads(raw)["installed"]
+        if not isinstance(installed, list):
+            raise ValueError
+        return any(entry["entry"]["id"] == plugin_id and entry.get("enabled") is True for entry in installed)
+    except FileNotFoundError:
+        return False
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("Sovra's installed plugins could not be checked. The scanner is waiting.") from None
+
+
 def sync_watches(db, path):
     """Read only watch settings. The saved-homes book belongs to the workspace."""
     try:

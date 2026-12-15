@@ -12,7 +12,7 @@ from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from .companion import PLUGIN_ID, app_data, compact, paths, sync_watches
+from .companion import PLUGIN_ID, app_data, compact, paths, plugin_enabled, sync_watches
 from .provider import Bayut, FeedError, ListingUnavailable
 from .service import install, key
 from .store import area_name, due_details, is_due, open_store, record, record_failure, scanner_lock, snapshot, track
@@ -153,16 +153,28 @@ def main():
                 feed = Bayut(key(), opts.max_pages)
             except FeedError as error:
                 feed = error
+            disabled_reported = False
             while True:
                 if companion is not None:
                     try:
-                        sync_watches(db, state_path)
+                        enabled = plugin_enabled(companion.parent, opts.plugin_id)
+                        if enabled:
+                            sync_watches(db, state_path)
                     except ValueError as error:
                         print(error, file=sys.stderr, flush=True)
                         if opts.command == "scan":
                             return 1
                         time.sleep(60)
                         continue
+                    if not enabled:
+                        if not disabled_reported:
+                            print("Turn on the housing tracker in Sovra to start scanning.", flush=True)
+                            disabled_reported = True
+                        if opts.command == "scan":
+                            return 1
+                        time.sleep(60)
+                        continue
+                    disabled_reported = False
                 success = refresh(
                     db, feed, datetime.now(timezone.utc), lambda line: print(line, flush=True),
                     detail_limit=opts.recheck_limit,
