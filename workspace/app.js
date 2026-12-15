@@ -12,6 +12,7 @@
       area_values: [],
       criteria: { area: null, max_value: null },
       recommendation: null,
+      daily_watches: [],
     };
   }
 
@@ -89,7 +90,39 @@
       const reason = recommendation.reason.trim();
       if (subject && reason) book.recommendation = { subject: subject, reason: reason };
     }
+    if (Array.isArray(value.daily_watches)) {
+      value.daily_watches.slice(0, 12).forEach(function (watch) {
+        if (watch && typeof watch.area === "string" && typeof watch.active === "boolean" &&
+            ["buy", "rent"].includes(watch.purpose) && cleanArea(watch.area)) {
+          const area = cleanArea(watch.area);
+          if (!book.daily_watches.some(function (saved) {
+            return watchKey(saved) === watchKey({ area, purpose: watch.purpose });
+          })) book.daily_watches.push({ area, purpose: watch.purpose, active: watch.active });
+        }
+      });
+    }
     return book;
+  }
+
+  function cleanArea(value) {
+    const name = value.normalize("NFKC").trim().replace(/\s+/gu, " ");
+    return name.length <= 120 && /[\p{L}\p{N}]/u.test(name) && !/\p{C}/u.test(name) ? name : "";
+  }
+
+  function watchKey(watch) {
+    return watch.purpose + ":" + watch.area.toLowerCase();
+  }
+
+  function setWatch(book, area, purpose, active) {
+    area = cleanArea(area);
+    if (!area || !["buy", "rent"].includes(purpose)) return "Enter an area, such as Abu Dhabi.";
+    const key = watchKey({ area, purpose });
+    const existing = book.daily_watches.find(function (watch) { return watchKey(watch) === key; });
+    if (existing) existing.active = active;
+    else if (!active) return "That area is not being tracked.";
+    else if (book.daily_watches.length >= 12) return "The daily tracker supports up to 12 area and listing-type pairs.";
+    else book.daily_watches.push({ area, purpose, active });
+    return active ? "Daily tracking requested for " + area + "." : "Tracking paused for " + area + ".";
   }
 
   function findArea(book, area) {
@@ -222,7 +255,15 @@
     const area = stripPrefix(trimmed, "save area");
     if (area !== null) return saveArea(book, area);
     const trackedArea = stripPrefix(trimmed, "track area");
-    if (trackedArea !== null) return saveArea(book, trackedArea);
+    if (trackedArea !== null && / (value|at) /i.test(trackedArea)) return saveArea(book, trackedArea);
+    const daily = trimmed.match(/^track\s+(?:the\s+)?(?:area\s+)?(.+)$/iu);
+    if (daily) {
+      const details = daily[1].replace(/[.!?]+$/, "").replace(/\s+(?:every day|daily)$/i, "");
+      const purpose = /\s+for rent$/i.test(details) ? "rent" : "buy";
+      const areaName = details.replace(/\s+for (?:rent|sale)$/i, "")
+        .replace(/\s+(?:every day|daily)$/i, "");
+      return setWatch(book, areaName, purpose, true);
+    }
     const lower = asciiLower(trimmed);
     if (
       lower.startsWith("find") ||
@@ -242,6 +283,8 @@
     apply: apply,
     matchingProperties: matchingProperties,
     recommendationFor: recommendationFor,
+    watchKey: watchKey,
+    setWatch: setWatch,
   };
   window.SovraHousing = api;
 
@@ -253,7 +296,9 @@
   let ready = false;
   let busy = false;
   let pending = [];
+  let draftActions = [];
   let notice = "";
+  let saveFailed = false;
 
   function setStatus(text) { byId("status").textContent = text; }
 
@@ -295,21 +340,41 @@
       : "No recommendation yet.";
     byId("notice").textContent = notice;
     byId("housing-chat-send").disabled = busy;
+    byId("housing-retry").hidden = !saveFailed;
+    byId("housing-retry").disabled = busy;
+    byId("watch-add").disabled = !ready || busy;
+    window.dispatchEvent(new CustomEvent("housing-book", {
+      detail: { watches: book.daily_watches, ready, busy, saveFailed },
+    }));
   }
 
-  async function save() {
+  function applyDraft(action) {
+    draftActions.push(action);
+    notice = action(book);
+  }
+
+  async function save(rebase = false) {
     if (!ready || busy) return;
     busy = true;
     setStatus("Saving…");
     render();
     try {
+      if (rebase) {
+        const latest = await sovra.readState();
+        book = loadBook(latest.value);
+        revision = latest.revision;
+        draftActions.forEach(function (action) { notice = action(book); });
+      }
       const saved = await sovra.saveState(book, revision);
       revision = saved.revision;
       book = loadBook(saved.value);
       setStatus("Saved on this computer.");
       byId("error").textContent = "";
+      saveFailed = false;
+      draftActions = [];
     } catch (error) {
       byId("error").textContent = error && error.message ? error.message : "The homes could not be saved.";
+      saveFailed = true;
       setStatus("Your changes are still on screen.");
     } finally {
       busy = false;
@@ -327,10 +392,20 @@
       render();
       return;
     }
-    notice = apply(book, trimmed);
+    applyDraft(function (current) { return apply(current, trimmed); });
     render();
     save();
   }
+
+  window.SovraHousingWorkspace = {
+    updateWatch: async function (area, purpose, active) {
+      if (!ready || busy) return "";
+      applyDraft(function (current) { return setWatch(current, area, purpose, active); });
+      await save();
+      return saveFailed ? "The watch is still on screen. Retry saving to apply it." : notice;
+    },
+  };
+  byId("housing-retry").addEventListener("click", function () { save(true); });
 
   byId("housing-chat-send").addEventListener("click", function () {
     submitLine(byId("housing-chat-input").value);
@@ -349,7 +424,9 @@
       book = loadBook(saved.value);
       ready = true;
       const lines = pending.splice(0, pending.length);
-      lines.forEach(function (line) { notice = apply(book, line); });
+      lines.forEach(function (line) {
+        applyDraft(function (current) { return apply(current, line); });
+      });
       if (lines.length) {
         await save();
       } else {

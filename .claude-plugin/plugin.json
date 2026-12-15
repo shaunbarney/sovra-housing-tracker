@@ -1,6 +1,6 @@
 {
   "name": "sovra-housing-tracker",
-  "description": "Save homes and area values, see which saved homes match, and read one recommendation on the Homes page.",
+  "description": "Track daily asking prices for an area, see price changes for individual listings, and keep a saved-homes notebook.",
   "homepage": "https://github.com/shaunbarney/sovra-housing-tracker",
   "repository": "https://github.com/shaunbarney/sovra-housing-tracker"
 }

@@ -73,3 +73,89 @@ input { width: 100%; }
   padding: 0.75rem 1rem;
 }
 #housing-recommendation h2 { margin-top: 0; }
+
+main { max-width: 72rem; gap: 1rem; padding: clamp(0.75rem, 3vw, 2rem); }
+h1 { font-size: clamp(1.75rem, 5vw, 2.5rem); letter-spacing: -0.04em; }
+h2 { font-size: 1.15rem; margin: 0 0 0.4rem; }
+h3 { font-size: 1rem; margin: 0; }
+select {
+  font: inherit;
+  color: inherit;
+  background: var(--sovra-background, Canvas);
+  border: 0.0625rem solid var(--sovra-border, GrayText);
+  border-radius: 0.5rem;
+  min-height: 2.75rem;
+  padding: 0.5rem;
+  max-width: 100%;
+}
+.primary {
+  background: var(--sovra-primary, Highlight);
+  color: var(--sovra-primary-foreground, HighlightText);
+  border-color: transparent;
+}
+.primary:hover, #housing-chat-send:hover { filter: brightness(0.92); }
+.watch-panel, #market, #saved-book {
+  border: 0.0625rem solid var(--sovra-border, GrayText);
+  border-radius: 0.9rem;
+  padding: clamp(0.65rem, 3vw, 1.25rem);
+  min-width: 0;
+}
+.form-row, .market-actions, .listing-heading, .market-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  align-items: end;
+}
+.market-heading, .listing-heading { justify-content: space-between; }
+.market-heading h2 { margin: 0; }
+.form-row label:first-child { flex: 1 1 10rem; }
+.form-row label, .market-heading label, #collector-help label {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+  font-weight: 600;
+}
+.market-actions { min-width: 0; }
+.market-actions label { flex: 1 1 10rem; }
+#watch-status:not(:empty), #snapshot-status { margin-block: 0.65rem; }
+details summary { cursor: pointer; font-weight: 600; }
+details p { margin-block: 0.4rem; }
+#collector-help, .listing-heading ~ details { margin-block-start: 0.6rem; }
+#collector-help code { overflow-wrap: anywhere; }
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.65rem;
+  margin: 0 0 0.75rem;
+}
+.metrics div {
+  padding: 0.65rem 0.8rem;
+  border: 0.0625rem solid var(--sovra-border, GrayText);
+  border-radius: 0.65rem;
+  background: var(--sovra-muted, Canvas);
+}
+.metrics dt { font-size: 0.875rem; }
+.metrics dd { margin: 0; font-size: 1.35rem; font-weight: 700; overflow-wrap: anywhere; }
+.chart-panel {
+  border: 0.0625rem solid var(--sovra-border, GrayText);
+  border-radius: 0.65rem;
+  padding: 0.75rem;
+  margin-block-end: 1rem;
+}
+#price-chart { display: block; width: 100%; height: clamp(8rem, 28vw, 14rem); margin-block: 0.45rem; }
+#price-chart[hidden] { display: none; }
+#scan-history, #market-listings ol { list-style: none; padding: 0; margin: 0; }
+#scan-history li, #market-listings ol li { border: 0; padding: 0.1rem 0; }
+#listing-summary { margin-block: 0.4rem; }
+#market-listings li { padding: 0.65rem 0.8rem; }
+#market-listings ol li { padding: 0.1rem 0; }
+#saved-book > summary { margin-block-end: 0.6rem; }
+#housing-saved-list { overflow: visible; }
+#housing-saved-list h2 { margin-block-start: 0.7rem; }
+.chat { margin-block-start: 0.6rem; }
+
+.chart-heading, .chart-dates { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.4rem; }
+.chart-heading { align-items: center; }
+.chart-heading label { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+.chart-dates { margin-block: 0 0.4rem; font-size: 0.875rem; }
+.listing-heading strong:last-child { overflow-wrap: anywhere; }

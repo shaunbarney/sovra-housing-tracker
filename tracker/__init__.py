@@ -1,0 +1,1 @@
+"""Daily housing listing collector."""

@@ -1,12 +1,13 @@
 {
   "api_version": 3,
-  "title": "Track homes",
-  "description": "Save homes and area values, see which saved homes match, and read one recommendation. The page has its own chat and keeps what you save.",
+  "title": "Track home prices",
+  "description": "Track daily asking prices for an area, see price changes for individual listings, and keep a saved-homes notebook.",
   "entry": "workspace/index.html",
   "state_version": 1,
   "assets": {
-    "workspace/app.js": "c02aec79caf614f2eb6d9afff5a5c85f0f0955737c11c9e1551c620f1f51b03d",
-    "workspace/index.html": "f47028fa292dc3124ac9cadd5871ddc43cf76245811be3dca9631ea4c5ca83d1",
-    "workspace/styles.css": "98491a88fd9fe4ac2e732f6ba996d07211a95b4878ec491d29cfbf1e1aabf1c3"
+    "workspace/app.js": "c268cf9013108892c5ea7d9c4bc2e5ca51cdfff12bd980413838868a9563d40e",
+    "workspace/dashboard.js": "e757446c1cc765dabaecb37e867bd547899104535c69f45b38b78e480e7820f7",
+    "workspace/index.html": "a160d3451c9dd42680b50961a6c2d056db61369948ee854cc0ed717fd35d162b",
+    "workspace/styles.css": "0bdd9525720d795331d175628118edf4568f8ee3d7e88b9b09cbc9603a01ebcc"
   }
 }

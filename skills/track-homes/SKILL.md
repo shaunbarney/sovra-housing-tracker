@@ -1,21 +1,31 @@
 ---
 name: track-homes
-description: Use when someone wants to save a home they are considering, record what an area is worth, see which saved homes match, or ask which saved home to look at.
+description: Use when someone wants to follow listings and asking price changes for an area each day, or save and compare homes they are considering.
 metadata:
-  sovra-title: Track homes and area values
-  sovra-example: Save Oak Cottage in Riverside at 420000 and tell me which saved home to look at
+  sovra-title: Track home prices in an area
+  sovra-example: Track Abu Dhabi daily and show me asking price changes
 ---
 
-# Track homes and area values
+# Track home prices in an area
 
-The Homes page keeps the homes and area values the person types. After this
-plugin is turned on, open that page from **Plugins** or from **Skills** with
-**Open workspace**. The page has its own chat. No listing site is contacted.
+After the housing tracker plugin is enabled, open it from **Plugins** or
+**Skills** with **Open workspace**. In **Track an area**, enter the area and
+choose sale or annual rental listings, then click **Track daily**. The page's
+housing chat also accepts `Track Abu Dhabi daily` and
+`Track Abu Dhabi for rent daily`.
 
-1. Save a home with `save property Oak Cottage in Riverside at 420000`.
-2. Save what an area is worth with `save area Riverside value 450000`.
-3. See which saved homes match with `find in Riverside under 500000`.
-4. Ask for one recommendation with `recommend`.
+The daily scanner companion needs a configured listing source key. Use
+**Connect the daily scanner** for setup instructions. Confirm that the
+dashboard shows a completed scan before saying live tracking is active. If
+the scanner is unavailable, the request stays saved and the page reports
+that it is waiting or that the scan failed.
 
-The recommendation names one saved home or area and uses the numbers already
-saved. The same homes are still there the next time the page opens.
+**Asking prices** shows the median observed asking price, scan coverage and
+listing histories. Partial scans are marked. **Pause tracking** pauses future
+scans for the selected watch and keeps its history.
+
+In **Saved homes and notes**, the page chat also accepts
+`save property Oak Cottage in Riverside at 420000`,
+`save area Riverside value 450000`, `find in Riverside under 500000`, and
+`recommend`. The recommendation uses the notebook's saved prices and area
+values.

@@ -1,22 +1,30 @@
 #!/usr/bin/env python3
 """Open the shipped Homes page twice in headless Chrome.
 
-The host only stores JSON. Match and recommendation stay in workspace/app.js.
+The host stores workspace JSON and serves snapshots produced by the collector.
 Requests are intercepted. Nothing is loaded from a listing site.
 """
 
 import argparse
 import asyncio
 import copy
+from datetime import datetime, timezone
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
 from playwright.async_api import async_playwright, expect
 
 PLUGIN = Path(__file__).resolve().parents[1]
-DEFAULT_HARNESS = Path("/Users/shaunbarney/Developer/SovraHarnessRust")
+sys.path.insert(0, str(PLUGIN))
+from tracker.__main__ import refresh, write_snapshot
+from tracker.companion import paths, sync_watches
+from tracker.provider import Listing, Scan
+from tracker.store import open_store
+
+DEFAULT_HARNESS = PLUGIN.parent / "SovraHarness"
 ORIGIN = "http://sovra-workspace.s17/"
 
 
@@ -25,6 +33,7 @@ class Host:
         self.value = copy.deepcopy(value or {})
         self.revision = 0
         self.writes = []
+        self.snapshot = None
 
     async def request(self, _source, message):
         request = json.loads(message)
@@ -32,6 +41,8 @@ class Host:
             raise AssertionError("unexpected bridge version")
         reply = {"version": 1, "request_id": request["request_id"]}
         action = request["action"]
+        if action["type"] == "read_snapshot":
+            return dict(reply, status="ok", value=self.snapshot)
         if action["type"] == "save_state":
             if action["expected_revision"] != self.revision:
                 return dict(reply, status="error", message="This workspace changed elsewhere.")
@@ -136,18 +147,111 @@ async def run(log_dir, screenshot):
                 await expect(page.locator("#status")).to_have_text("Ready.")
                 await expect(page.locator("#housing-chat-input")).to_be_visible()
                 await expect(page.locator("#housing-chat-input")).to_have_value("")
+                await send(page, "track Abu Dhabi daily")
+                await expect(page.locator("#watch-select option")).to_have_text("Abu Dhabi · for sale")
+                await expect(page.locator("#snapshot-status")).to_contain_text("Waiting for the first scan")
                 property_text = await page.locator("#housing-property-oak-cottage").inner_text()
                 recommendation = await page.locator("#housing-recommendation").inner_text()
                 assert "Oak Cottage" in property_text, property_text
                 assert "420000" in property_text, property_text
                 assert "Oak Cottage" in recommendation, recommendation
-                assert host.revision == 2
+                assert host.revision == 3
                 record("run 2 reloaded Oak Cottage without typing")
                 record(property_text)
                 record(recommendation.replace("\n", " "))
-                await page.screenshot(path=str(screenshot), full_page=True)
+
                 assert not errors, errors
                 assert not unexpected, unexpected
+            finally:
+                await context.close()
+
+            fixture = log_dir / "app"
+            (fixture / "plugins").mkdir(parents=True, exist_ok=True)
+            state_path, companion_path = paths(fixture, "io.github.shaunbarney.sovra-housing-tracker")
+            state_path.write_text(json.dumps({"revision": host.revision, "value": host.value}))
+
+            class Feed:
+                price = 1_200_000
+                market = 1_450_000
+                complete = True
+
+                def scan(self, area, purpose):
+                    assert (area, purpose) == ("Abu Dhabi", "buy")
+                    return Scan("bayut", (
+                        Listing("984001", "Two-bedroom apartment on Al Reem Island", self.price),
+                        Listing("984002", "Villa in Khalifa City", 2_450_000),
+                        Listing("984003", "Waterfront apartment on Yas Island", self.market),
+                    ), 3 if self.complete else 14, self.complete)
+
+            database = log_dir / "housing.sqlite3"
+            database.unlink(missing_ok=True)
+            feed = Feed()
+            with open_store(database) as db:
+                sync_watches(db, state_path)
+                assert refresh(db, feed, datetime(2026, 12, 12, 7, tzinfo=timezone.utc))
+                assert refresh(db, feed, datetime(2026, 12, 13, 7, tzinfo=timezone.utc))
+                feed.price = 1_150_000
+                feed.market = 1_410_000
+                feed.complete = False
+                assert refresh(db, feed, datetime(2026, 12, 14, 7, tzinfo=timezone.utc))
+                feed.price = 1_090_000
+                feed.market = 1_530_000
+                feed.complete = True
+                assert refresh(db, feed, datetime(2026, 12, 15, 7, tzinfo=timezone.utc))
+                write_snapshot(db, log_dir / "housing-snapshot.json", companion_path)
+            host.snapshot = json.loads(companion_path.read_text())
+            context, page, errors, unexpected = await open_page(browser, host, bridge, policy)
+            try:
+                await expect(page.locator("#snapshot-status")).to_contain_text("Complete source scan")
+                await expect(page.locator("#market-listings > li")).to_have_count(3)
+                await expect(page.locator("#market-metrics")).to_contain_text("1,530,000")
+                await expect(page.locator("#scan-history li")).to_have_count(4)
+                await expect(page.locator("#scan-history li").filter(has_text="Sample")).to_have_count(1)
+                item = page.locator("#market-listings > li").filter(has_text="Al Reem Island")
+                await item.get_by_text("Price history").click()
+                await expect(item.locator("ol li")).to_have_count(3)
+                await expect(item).to_contain_text("1,090,000")
+                await expect(item).to_contain_text("1,200,000")
+                await page.locator("#listing-filter").fill("984001")
+                await expect(page.locator("#market-listings > li")).to_have_count(1)
+                await page.locator("#listing-filter").clear()
+                await page.locator("#saved-book summary").first.click()
+                await page.locator("#scan-history").locator("..").locator("summary").click()
+                await page.screenshot(path=str(screenshot), full_page=True)
+
+                await page.set_viewport_size({"width": 375, "height": 760})
+                await page.evaluate("""() => window.__sovraTheme({
+                  font_size: 24, dark: true, reduce_motion: true,
+                  colors: { '--sovra-background': '#181d26', '--sovra-foreground': '#f2f5fa',
+                    '--sovra-muted': '#262f3f', '--sovra-muted-foreground': '#b4c1d3',
+                    '--sovra-border': '#55647b', '--sovra-primary': '#99c2fa',
+                    '--sovra-primary-foreground': '#16223a', '--sovra-chart-one': '#99c2fa' }
+                })""")
+                assert await page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+                await page.get_by_role("button", name="Pause tracking").click()
+                await expect(page.get_by_role("button", name="Resume tracking")).to_be_visible()
+                await expect(page.locator("#snapshot-status")).to_contain_text("Tracking paused")
+                assert host.value["daily_watches"][0]["active"] is False
+                host.revision += 1
+                host.value["area_values"] = [{"area": "Al Raha", "value": 750_000}]
+                await page.get_by_role("button", name="Resume tracking").click()
+                await expect(page.locator("#housing-retry")).to_be_visible()
+                await page.locator("#housing-retry").click()
+                await expect(page.locator("#housing-retry")).to_be_hidden()
+                assert host.value["daily_watches"][0]["active"] is True
+                assert host.value["area_values"][0]["area"] == "Al Raha"
+                refreshed = copy.deepcopy(host.snapshot)
+                refreshed["watches"][0]["runs"][-1].update(status="failed", error="Provider unavailable.")
+                host.snapshot = refreshed
+                await page.get_by_role("button", name="Refresh", exact=True).click()
+                await expect(page.locator("#snapshot-status")).to_contain_text("Provider unavailable.")
+                await expect(page.locator("#market-listings > li")).to_have_count(3)
+                await page.locator("#collector-help summary").click()
+                await page.locator("#snapshot-import").set_input_files(log_dir / "housing-snapshot.json")
+                await expect(page.locator("#snapshot-status")).to_contain_text("Opened from a saved snapshot.")
+                assert not errors, errors
+                assert not unexpected, unexpected
+                print("Fixture scans while closed, price history, filtering, pause and 375 px dark layout verified.")
             finally:
                 await context.close()
         finally:

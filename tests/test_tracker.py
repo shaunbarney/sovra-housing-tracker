@@ -1,0 +1,184 @@
+from datetime import datetime, timezone
+from pathlib import Path
+import tempfile
+import unittest
+
+from tracker.__main__ import refresh
+from tracker.companion import compact, sync_watches
+from tracker.provider import Bayut, FeedError, Listing, ListingUnavailable, Scan
+from tracker.store import open_store, scanner_lock, snapshot, track
+
+
+class FixtureFeed:
+    def __init__(self):
+        self.calls = []
+        self.detail_calls = []
+        self.detail_result = ListingUnavailable("Not available.")
+        self.result = Scan("bayut", (Listing("123", "Marina apartment", 900_000),), 1, True)
+
+    def scan(self, area, purpose):
+        self.calls.append((area, purpose))
+        if isinstance(self.result, FeedError):
+            raise self.result
+        return self.result
+
+    def details(self, external_id, purpose):
+        self.detail_calls.append((external_id, purpose))
+        if isinstance(self.detail_result, FeedError):
+            raise self.detail_result
+        return self.detail_result
+
+
+def at(day, hour=4):
+    return datetime(2026, 12, day, hour, tzinfo=timezone.utc)
+
+
+class TrackingTest(unittest.TestCase):
+    def setUp(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.folder = Path(folder)
+        self.db = self.enterContext(open_store(self.folder / "housing.sqlite3"))
+        self.feed = FixtureFeed()
+
+    def refresh(self, now, detail_limit=0):
+        return refresh(self.db, self.feed, now, lambda _: None, detail_limit)
+
+    def test_one_observation_per_gulf_day_and_price_events_only_on_changes(self):
+        first = track(self.db, "Abu Dhabi", "buy")
+        self.assertEqual(first["id"], track(self.db, " abu  DHABI ", "buy")["id"])
+        self.assertTrue(self.refresh(at(12, 19)))
+        self.assertTrue(self.refresh(at(12, 19)))
+        self.assertTrue(self.refresh(at(12, 20)))
+        self.feed.result = Scan("bayut", (Listing("123", "Updated title", 850_000),), 1, True)
+        self.assertTrue(self.refresh(at(14)))
+        watch = snapshot(self.db)["watches"][0]
+        self.assertEqual(len(self.feed.calls), 3)
+        self.assertEqual(watch["listing_count"], 1)
+        self.assertEqual([x["price"] for x in watch["listings"][0]["prices"]], [900_000, 850_000])
+        self.assertEqual([x["change_count"] for x in watch["runs"]], [0, 0, 1])
+        self.assertEqual([x["median_price"] for x in watch["runs"]], [900_000, 900_000, 850_000])
+
+    def test_overlapping_areas_share_one_listing_and_one_initial_price(self):
+        track(self.db, "Abu Dhabi", "buy")
+        track(self.db, "Al Reem Island", "buy")
+        self.refresh(at(12))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM listings").fetchone()[0], 1)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM prices").fetchone()[0], 1)
+        self.assertEqual([x["listing_count"] for x in snapshot(self.db)["watches"]], [1, 1])
+
+    def test_sample_and_failure_preserve_previously_observed_listings_and_recover(self):
+        track(self.db, "Abu Dhabi", "buy")
+        self.refresh(at(12))
+        self.feed.result = FeedError("Feed unavailable.")
+        self.assertFalse(self.refresh(at(13)))
+        self.assertEqual(snapshot(self.db)["watches"][0]["runs"][-1]["status"], "failed")
+        self.feed.result = Scan("bayut", (Listing("456", "Island villa", 2_000_000),), 800, False)
+        self.assertTrue(self.refresh(at(13, 5)))
+        watch = snapshot(self.db)["watches"][0]
+        self.assertEqual(watch["listing_count"], 2)
+        self.assertEqual([x["status"] for x in watch["runs"]], ["complete", "sample"])
+        self.assertEqual(watch["runs"][-1]["median_price"], 2_000_000)
+
+    def test_earlier_listings_rechecked_without_distorting_the_sample_median(self):
+        track(self.db, "Abu Dhabi", "buy")
+        self.refresh(at(12))
+        self.feed.result = Scan("bayut", (Listing("456", "Island villa", 2_000_000),), 800, False)
+        self.feed.detail_result = Listing("123", "Marina apartment", 850_000)
+        self.refresh(at(13), detail_limit=1)
+        self.refresh(at(13), detail_limit=1)
+        watch = snapshot(self.db)["watches"][0]
+        self.assertEqual(self.feed.detail_calls, [("123", "buy")])
+        self.assertEqual(watch["runs"][-1]["detail_count"], 1)
+        self.assertEqual(watch["runs"][-1]["median_price"], 2_000_000)
+        apartment = next(listing for listing in watch["listings"] if listing["external_id"] == "123")
+        self.assertEqual([p["price"] for p in apartment["prices"]], [900_000, 850_000])
+        self.feed.detail_result = ListingUnavailable("Unavailable")
+        self.refresh(at(14), detail_limit=1)
+        watch = snapshot(self.db)["watches"][0]
+        self.assertEqual(watch["listing_count"], 2)
+
+    def test_workspace_pause_is_persisted_and_is_scoped_by_purpose(self):
+        from json import dumps
+        state = self.folder / "state.json"
+        watch = {"area": "Abu Dhabi", "purpose": "rent", "active": True}
+        state.write_text(dumps({"revision": 1, "value": {"daily_watches": [watch]}}))
+        sync_watches(self.db, state)
+        self.refresh(at(12))
+        watch["active"] = False
+        state.write_text(dumps({"revision": 2, "value": {"daily_watches": [watch]}}))
+        sync_watches(self.db, state)
+        self.refresh(at(13))
+        self.assertEqual(self.feed.calls, [("Abu Dhabi", "rent")])
+        self.assertEqual(snapshot(self.db)["watches"][0]["active"], 0)
+
+    def test_parallel_collector_is_rejected_and_lock_is_reusable(self):
+        path = self.folder / "scanner.sqlite3"
+        with scanner_lock(path):
+            with self.assertRaisesRegex(ValueError, "already running"):
+                with scanner_lock(path):
+                    self.fail("the lock must be exclusive")
+        with scanner_lock(path):
+            pass
+
+    def test_compact_preview_preserves_every_watch_and_its_summary(self):
+        import json
+        view = {"format": "sovra-housing/v1", "watches": [
+            {"area": name, "runs": [{"status": "sample"}],
+             "listings": [{"title": "漢" * 200, "prices": []} for _ in range(100)]}
+            for name in ("Abu Dhabi", "Dubai")
+        ]}
+        payload = compact(view)
+        self.assertLessEqual(len(payload), 65536)
+        preview = json.loads(payload)
+        self.assertTrue(preview["preview_limited"])
+        self.assertEqual([watch["area"] for watch in preview["watches"]], ["Abu Dhabi", "Dubai"])
+        self.assertEqual([watch["runs"][0]["status"] for watch in preview["watches"]], ["sample", "sample"])
+
+
+class FixtureBayut(Bayut):
+    def __init__(self, pages, max_pages=10):
+        self.pages = pages
+        self.max_pages = max_pages
+
+    def page(self, area, purpose, number):
+        return {"success": True, "platform": "other", "data": self.pages[number - 1]}
+
+
+def source_page(number, pages, count, prices):
+    return {"page": number, "totalPages": pages, "total": count, "properties": [
+        {"externalID": identity, "title": "Abu Dhabi home", "price": price, "rentFrequency": "yearly"}
+        for identity, price in prices
+    ]}
+
+
+class ProviderTest(unittest.TestCase):
+    def test_overlap_across_pages_is_deduplicated_and_coverage_is_a_sample(self):
+        provider = FixtureBayut([
+            source_page(1, 2, 4, [("1", 100), ("2", 200)]),
+            source_page(2, 2, 4, [("2", 200), ("3", 300)]),
+        ])
+        scan = provider.scan("Abu Dhabi", "buy")
+        self.assertFalse(scan.complete)
+        self.assertEqual([item.external_id for item in scan.listings], ["1", "2", "3"])
+
+    def test_price_conflict_and_missing_id_cannot_be_saved_as_observations(self):
+        conflict = FixtureBayut([
+            source_page(1, 2, 2, [("1", 100)]),
+            source_page(2, 2, 2, [("1", 200)]),
+        ])
+        missing = FixtureBayut([source_page(1, 1, 1, [(None, 100)])])
+        with self.assertRaisesRegex(FeedError, "changed price"):
+            conflict.scan("Abu Dhabi", "buy")
+        with self.assertRaisesRegex(FeedError, "stable Bayut ID"):
+            missing.scan("Abu Dhabi", "buy")
+
+    def test_empty_is_complete_but_a_page_limit_is_a_sample(self):
+        empty = FixtureBayut([source_page(1, 0, 0, [])]).scan("Abu Dhabi", "rent")
+        limited = FixtureBayut([source_page(1, 2, 2, [("1", 100)])], max_pages=1).scan("Abu Dhabi", "rent")
+        self.assertTrue(empty.complete)
+        self.assertEqual(empty.listings, ())
+        self.assertFalse(limited.complete)
+
+
+if __name__ == "__main__":
+    unittest.main()
