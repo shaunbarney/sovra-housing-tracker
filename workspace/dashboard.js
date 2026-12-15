@@ -20,6 +20,7 @@
   let pointRuns = [];
   let liveData = "";
   const DAY = 86400000;
+  const HOUR = 3600000;
 
   function make(tag, content, className) {
     const node = document.createElement(tag);
@@ -67,8 +68,10 @@
     return Number.isFinite(dateValue) ? date.format(dateValue) : "Unknown date";
   }
 
-  function updateStatus(watch, latest, successful) {
+  function updateStatus(watch, runs = watch?.runs || []) {
     const status = byId("snapshot-status");
+    const latest = runs.at(-1);
+    const successful = runs.findLast((run) => run.status !== "failed");
     let message = "Waiting for a housing scan.";
     if (watch?.active === false || watch?.active === 0) message = "Tracking paused. Earlier scans are still available.";
     else if (watch && !latest) message = "Waiting for the first scan. The daily scanner must be running.";
@@ -80,9 +83,18 @@
         (successful.status === "sample" ? "Sample of source results" : "Complete source scan");
     }
     if (failure) message += " " + failure;
-    if (imported) message += " Opened from a saved snapshot.";
-    else if (snapshot && Date.now() - Date.parse(snapshot.updated_at) > 45 * 60 * 1000) {
-      message += " No recent update from the scanner.";
+    if (imported) {
+      message += " Opened from a saved snapshot.";
+    } else if (watch?.active) {
+      const now = Date.now();
+      const gulfTime = now + 4 * HOUR;
+      const expectedDay = new Date(gulfTime - HOUR).toISOString().slice(0, 10);
+      if (latest && latest.day < expectedDay) {
+        message += " A scheduled daily scan is missing.";
+      }
+      if (snapshot && now - Date.parse(snapshot.updated_at) > 45 * 60 * 1000) {
+        message += " No recent update from the scanner.";
+      }
     }
     if (status.textContent !== message) status.textContent = message;
   }
@@ -134,9 +146,8 @@
     pause.disabled = busy || !ready;
     pause.textContent = watch?.active ? "Pause tracking" : "Resume tracking";
     const runs = (watch?.runs || []).filter((run) => run && ["complete", "sample", "failed"].includes(run.status));
-    const latest = runs.at(-1);
     const successful = runs.findLast((run) => run.status !== "failed");
-    updateStatus(watch, latest, successful);
+    updateStatus(watch, runs);
     const content = byId("market-content");
     content.hidden = runs.length === 0;
     if (content.hidden) return;
@@ -297,6 +308,7 @@
         failure = "";
         liveData = data;
         if (changed) render();
+        else updateStatus(watches().get(watchSelect.value));
       } else if (snapshot || failure) {
         snapshot = null;
         failure = "";

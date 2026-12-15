@@ -76,7 +76,9 @@ directory.
   can drop out of the results and still remain in your history.
 - The local SQLite database keeps the scan and price history. The dashboard
   shows a bounded preview. Failed scans are labelled and preserve the prior
-  price observations. Empty results have no median.
+  price observations. The dashboard flags missing scans after 1 a.m. Abu Dhabi
+  time, and flags stale scanner updates separately. Empty results have no
+  median.
 - The notebook still supports `save property Oak Cottage in Riverside at 420000`,
   `save area Riverside value 450000`, `find in Riverside under 500000`, and
   `recommend`.

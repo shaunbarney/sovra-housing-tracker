@@ -219,6 +219,20 @@ async def run(log_dir, screenshot):
                 await page.locator("#scan-history").locator("..").locator("summary").click()
                 await page.screenshot(path=str(screenshot), full_page=True)
 
+                await page.clock.set_fixed_time(datetime(2026, 12, 15, 20, 30, tzinfo=timezone.utc))
+                host.snapshot["updated_at"] = "2026-12-15T20:30:00+00:00"
+                await page.get_by_role("button", name="Refresh", exact=True).click()
+                await expect(page.locator("#snapshot-status")).not_to_contain_text("scheduled daily scan is missing")
+                await page.clock.set_fixed_time(datetime(2026, 12, 15, 21, 5, tzinfo=timezone.utc))
+                host.snapshot["updated_at"] = "2026-12-15T21:05:00+00:00"
+                await page.get_by_role("button", name="Refresh", exact=True).click()
+                await expect(page.locator("#snapshot-status")).to_contain_text("A scheduled daily scan is missing.")
+                await expect(page.locator("#snapshot-status")).not_to_contain_text("No recent update")
+                await expect(page.locator("#scan-history")).to_be_visible()
+                await page.clock.set_fixed_time(datetime(2026, 12, 15, 22, 5, tzinfo=timezone.utc))
+                await page.get_by_role("button", name="Refresh", exact=True).click()
+                await expect(page.locator("#snapshot-status")).to_contain_text("No recent update from the scanner.")
+
                 await page.set_viewport_size({"width": 375, "height": 760})
                 await page.evaluate("""() => window.__sovraTheme({
                   font_size: 24, dark: true, reduce_motion: true,

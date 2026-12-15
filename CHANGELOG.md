@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Show missing daily scans separately from an inactive scanner.
 - Wait for the listing provider's retry window across all watches after a rate limit.
 - Pause the connected scanner when the housing plugin is switched off in Sovra.
 - Follow sale or annual rent asking prices in an area with a daily companion scanner.
