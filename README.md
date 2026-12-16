@@ -73,6 +73,7 @@ For an agency syndication feed with a Gulf-time update stamp and listing count,
 pass `--xml-source` with a stable ID of your choice. Use the same ID on future
 runs to keep the price history connected. The reader uses residential sale
 prices and annual rents and shows one agency's inventory as a sample.
+Use a `last_update` timestamp such as `2026-12-16 08:30:00` in Gulf time.
 
 ```sh
 python3 -m tracker run --feed /path/to/listings.xml --xml-source example-agency

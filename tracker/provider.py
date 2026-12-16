@@ -180,7 +180,10 @@ def parse_agency_xml(raw, now, source):
         root = ElementTree.fromstring(document)
         if root.tag != "list":
             raise ValueError
-        observed = datetime.strptime(root.attrib["last_update"], "%y-%m-%d %H:%M:%S").replace(tzinfo=UAE_TIME)
+        timestamp = root.attrib["last_update"].strip()
+        if re.fullmatch(r"\d{2}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}", timestamp):
+            timestamp = "20" + timestamp
+        observed = datetime.strptime(timestamp, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UAE_TIME)
         if int(root.attrib["listing_count"]) != len(root):
             raise ValueError
     except (UnicodeError, ElementTree.ParseError, ValueError, KeyError):

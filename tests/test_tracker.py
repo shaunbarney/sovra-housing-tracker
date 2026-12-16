@@ -213,6 +213,8 @@ class ProviderTest(unittest.TestCase):
         self.assertEqual(feed.scan("Abu Dhabi", "rent").listings[0].price, 100000)
         self.assertEqual(feed.scan("Al Reem Island", "buy").listings[0].external_id, "AB-1")
         self.assertFalse(feed.scan("Abu Dhabi", "buy").complete)
+        full_year = raw.replace(b'last_update="26-', b'last_update="2026-', 1)
+        self.assertEqual(parse_agency_xml(full_year, at(12), "test-agency").observed_at, feed.observed_at)
         with self.assertRaisesRegex(FeedError, "today"):
             parse_agency_xml(raw, at(13), "test-agency")
         with self.assertRaisesRegex(FeedError, "valid XML"):
