@@ -34,6 +34,7 @@ pub fn answer(name: &str, arguments: &Value, send: &mut Send<'_>) -> Result<Stri
 
     let mut homes: Vec<Value> = Vec::new();
     let mut complete = false;
+    let mut outside_area = false;
     for page in 1..=PAGES {
         let found = search(&area, category, page, send)?;
         // With nothing left for this area, the service widens the search and
@@ -51,6 +52,18 @@ pub fn answer(name: &str, arguments: &Value, send: &mut Send<'_>) -> Result<Stri
             break;
         }
         for listing in listings {
+            if !listing
+                .get("location")
+                .and_then(Value::as_str)
+                .is_some_and(|location| {
+                    location
+                        .split(',')
+                        .any(|part| area_key(part) == area_key(&area))
+                })
+            {
+                outside_area = true;
+                continue;
+            }
             if let Some(home) = home(listing, category)
                 && !homes.iter().any(|seen| seen["id"] == home["id"])
             {
@@ -62,7 +75,19 @@ pub fn answer(name: &str, arguments: &Value, send: &mut Send<'_>) -> Result<Stri
             break;
         }
     }
-    Ok(json!({ "source": "Listint", "complete": complete, "listings": homes }).to_string())
+    Ok(
+        json!({ "source": "Listint", "complete": complete && !outside_area, "listings": homes })
+            .to_string(),
+    )
+}
+
+fn area_key(area: &str) -> String {
+    let clean = area
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    clean.strip_prefix("al ").unwrap_or(&clean).to_owned()
 }
 
 fn search(area: &str, category: &str, page: usize, send: &mut Send<'_>) -> Result<Value, String> {
@@ -114,7 +139,9 @@ fn home(listing: &Value, category: &str) -> Option<Value> {
     };
     let simple = !id.is_empty()
         && id.len() <= 40
-        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
     let price = listing.get("price").and_then(|price| {
         price.as_u64().or_else(|| {
             let price = price.as_f64()?;
@@ -129,7 +156,11 @@ fn home(listing: &Value, category: &str) -> Option<Value> {
         return None;
     }
     let place = text("location", 160);
-    let place = place.trim_end_matches(", UAE").chars().take(80).collect::<String>();
+    let place = place
+        .trim_end_matches(", UAE")
+        .chars()
+        .take(80)
+        .collect::<String>();
     Some(json!({
         "id": id,
         "title": text("title", MAX_TITLE),
@@ -172,7 +203,9 @@ mod sandbox {
         let reply: Value =
             serde_json::from_slice(&reply).map_err(|_| "Listint's answer could not be read.")?;
         if reply.get("error").is_some() {
-            return Err("Listint could not be reached. Check the internet connection and try again.".into());
+            return Err(
+                "Listint could not be reached. Check the internet connection and try again.".into(),
+            );
         }
         let body = reply["body"].as_str().unwrap_or("").to_owned();
         Ok((reply["status"].as_u64().unwrap_or(0), body))
@@ -226,7 +259,10 @@ mod tests {
 
     fn reply(listings: Vec<Value>, relaxed: &[&str]) -> Result<(u64, String), String> {
         let found = json!({ "listings": listings, "relaxed_filters": relaxed });
-        Ok((200, json!({ "result": { "structuredContent": found } }).to_string()))
+        Ok((
+            200,
+            json!({ "result": { "structuredContent": found } }).to_string(),
+        ))
     }
 
     fn check(arguments: Value, send: &mut Send<'_>) -> Result<Value, String> {
@@ -236,16 +272,19 @@ mod tests {
     #[test]
     fn reads_every_page_and_keeps_one_of_each_home() {
         let mut asked = Vec::new();
-        let found = check(json!({ "area": " Abu  Dhabi ", "purpose": "buy" }), &mut |request| {
-            let arguments = &request["params"]["arguments"];
-            asked.push(arguments["page"].as_u64().unwrap());
-            assert_eq!(arguments["locations"], json!(["Abu Dhabi"]));
-            assert_eq!(arguments["category"], json!("Sale"));
-            match asked.len() {
-                1 => reply((0..12).map(|id| listing(id, 1_000_000)).collect(), &[]),
-                _ => reply(vec![listing(11, 1_000_000), listing(12, 2_000_000)], &[]),
-            }
-        })
+        let found = check(
+            json!({ "area": " Abu  Dhabi ", "purpose": "buy" }),
+            &mut |request| {
+                let arguments = &request["params"]["arguments"];
+                asked.push(arguments["page"].as_u64().unwrap());
+                assert_eq!(arguments["locations"], json!(["Abu Dhabi"]));
+                assert_eq!(arguments["category"], json!("Sale"));
+                match asked.len() {
+                    1 => reply((0..12).map(|id| listing(id, 1_000_000)).collect(), &[]),
+                    _ => reply(vec![listing(11, 1_000_000), listing(12, 2_000_000)], &[]),
+                }
+            },
+        )
         .unwrap();
         assert_eq!(asked, [1, 2]);
         assert_eq!(found["complete"], json!(true));
@@ -259,17 +298,32 @@ mod tests {
 
     #[test]
     fn homes_from_a_widened_search_are_never_counted() {
-        let found = check(json!({ "area": "Saadiyat Island", "purpose": "buy" }), &mut |_| {
-            reply(vec![listing(1, 5)], &["location: Saadiyat Island"])
-        })
+        let found = check(
+            json!({ "area": "Saadiyat Island", "purpose": "buy" }),
+            &mut |_| reply(vec![listing(1, 5)], &["location: Saadiyat Island"]),
+        )
         .unwrap();
         assert_eq!(found["listings"], json!([]));
     }
 
     #[test]
+    fn silently_widened_results_preserve_only_the_requested_district() {
+        let mut matching = listing(2, 1_700_000);
+        matching["location"] = json!("Al Saadiyat Island, Nouran Living, Abu Dhabi, UAE");
+        let found = check(
+            json!({"area": "Saadiyat Island", "purpose": "buy"}),
+            &mut |_| reply(vec![listing(1, 900_000), matching.clone()], &[]),
+        )
+        .unwrap();
+        assert_eq!(found["listings"].as_array().unwrap().len(), 1);
+        assert_eq!(found["listings"][0]["id"], json!("2"));
+        assert_eq!(found["complete"], json!(false));
+    }
+
+    #[test]
     fn stops_at_the_request_limit_and_says_the_list_is_partial() {
         let mut page = 0;
-        let found = check(json!({ "area": "Dubai" }), &mut |_| {
+        let found = check(json!({ "area": "Abu Dhabi" }), &mut |_| {
             page += 1;
             reply((0..12).map(|id| listing(page * 100 + id, 9)).collect(), &[])
         })
@@ -285,15 +339,35 @@ mod tests {
         rent["category"] = json!("Rent");
         let mut dollars = listing(2, 100);
         dollars["currency"] = json!("USD");
-        let found = check(json!({ "area": "Dubai" }), &mut |_| {
-            reply(vec![rent.clone(), dollars.clone(), listing(3, 0), listing(4, 100)], &[])
+        let found = check(json!({ "area": "Abu Dhabi" }), &mut |_| {
+            reply(
+                vec![
+                    rent.clone(),
+                    dollars.clone(),
+                    listing(3, 0),
+                    listing(4, 100),
+                ],
+                &[],
+            )
         })
         .unwrap();
         assert_eq!(found["listings"].as_array().unwrap().len(), 1);
         for (status, body) in [(429, ""), (500, ""), (200, "<html>"), (200, "{}")] {
-            assert!(check(json!({ "area": "Dubai" }), &mut |_| Ok((status, body.into()))).is_err());
+            assert!(
+                check(json!({ "area": "Abu Dhabi" }), &mut |_| Ok((
+                    status,
+                    body.into()
+                )))
+                .is_err()
+            );
         }
         assert!(check(json!({ "area": " " }), &mut |_| unreachable!()).is_err());
-        assert!(check(json!({ "area": "Dubai", "purpose": "x" }), &mut |_| unreachable!()).is_err());
+        assert!(
+            check(
+                json!({ "area": "Dubai", "purpose": "x" }),
+                &mut |_| unreachable!()
+            )
+            .is_err()
+        );
     }
 }

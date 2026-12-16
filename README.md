@@ -16,6 +16,17 @@ price history builds up. **Pause** stops that; **Remove** forgets an area.
 
 In chat you can also ask *"What do homes cost on Al Reem Island?"*.
 
+On Sovra builds with **Run a plugin tool**, use this prompt in a daily schedule
+to check Saadiyat Island with the workspace closed:
+
+```text
+/run-plugin io.github.shaunbarney.sovra-housing-tracker check_prices {"area":"Saadiyat Island","purpose":"buy"}
+```
+
+For a local-folder installation, use its installed plugin ID instead. The
+scheduled listing result appears in the schedule's chat. Opening the workspace
+checks and records prices in its own history.
+
 ### Where the prices come from
 
 Prices come from [Listint](https://listint.com/en/connect-claude-to-listint), a UAE
