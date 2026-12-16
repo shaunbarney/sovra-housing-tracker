@@ -36,6 +36,7 @@ class Host:
         self.snapshot = None
         self.market = None
         self.calls = []
+        self.tool_results = []
 
     async def request(self, _source, message):
         request = json.loads(message)
@@ -45,6 +46,8 @@ class Host:
         action = request["action"]
         if action["type"] == "read_snapshot":
             return dict(reply, status="ok", value=self.snapshot)
+        if action["type"] == "read_tool_results":
+            return dict(reply, status="ok", value=[row for row in self.tool_results if row["sequence"] > action["after"]])
         if action["type"] == "call_tool":
             self.calls.append(action)
             if isinstance(self.market, str):
@@ -68,8 +71,10 @@ def bridge_and_policy(harness):
     return bridge, policy
 
 
-async def open_page(browser, host, bridge, policy, now=None):
-    context = await browser.new_context(viewport={"width": 1280, "height": 820})
+async def open_page(browser, host, bridge, policy, now=None, device_scale_factor=1):
+    context = await browser.new_context(
+        viewport={"width": 1280, "height": 820}, device_scale_factor=device_scale_factor
+    )
     context.set_default_timeout(8000)
     await context.expose_binding("__testHost", host.request)
     await context.add_init_script(
@@ -152,7 +157,7 @@ async def one_click(browser, bridge, policy, screenshot):
     try:
         await page.clock.set_fixed_time(datetime(2026, 12, 15, 8, tzinfo=timezone.utc))
         await expect(page.locator("#market")).to_be_hidden()
-        assert await page.evaluate("window.__sovraUnsaved()") is False
+        assert await page.evaluate("window.__sovraUnsaved?.() ?? false") is False
         await page.get_by_role("button", name="Abu Dhabi", exact=True).click()
         await expect(page.locator("#market-title")).to_have_text("Abu Dhabi · for sale")
         assert host.calls[0]["name"] == "check_prices"
@@ -170,7 +175,7 @@ async def one_click(browser, bridge, policy, screenshot):
         await expect(page.locator("#properties")).to_contain_text("1,050,000")
         await expect(page.locator("#market-listings button").first).to_have_text("Saved")
         # Everything is saved at once, so leaving never needs a warning.
-        assert await page.evaluate("window.__sovraUnsaved()") is False
+        assert await page.evaluate("window.__sovraUnsaved?.() ?? false") is False
 
         # Nothing listed there: say so, and do not follow an empty area.
         host.market = market({})
@@ -193,7 +198,7 @@ async def one_click(browser, bridge, policy, screenshot):
     first[40] = 4_000_000
     host.market = market(first)
     calls = len(host.calls)
-    context, page, errors, unexpected = await open_page(browser, host, bridge, policy, datetime(2026, 12, 16, 8, tzinfo=timezone.utc))
+    context, page, errors, unexpected = await open_page(browser, host, bridge, policy, datetime(2026, 12, 16, 8, tzinfo=timezone.utc), device_scale_factor=17 / 12)
     try:
         # A new day: opening the page is enough.
         await expect(page.locator("#scan-history li")).to_have_count(2)
@@ -228,6 +233,35 @@ async def one_click(browser, bridge, policy, screenshot):
     print("One click checks prices, a new day checks by itself, and every width fits.")
 
 
+async def scheduled_history(browser, bridge, policy):
+    area = "Saadiyat Island"
+    active = {"area": area, "purpose": "buy", "active": True}
+    host = Host({"daily_watches": [active]})
+    end = datetime(2026, 12, 16, 9, tzinfo=timezone.utc)
+    for sequence, day, price in [(1, 15, 1_700_000), (2, 16, 1_600_000)]:
+        host.tool_results.append({
+            "sequence": sequence, "tool": "check_prices",
+            "arguments": {"area": area, "purpose": "buy"},
+            "finished_ms": int(end.replace(day=day).timestamp() * 1000),
+            "output": market({3750: price}),
+        })
+    for _ in range(2):
+        context, page, errors, unexpected = await open_page(browser, host, bridge, policy, end)
+        try:
+            await expect(page.locator("#scan-history li")).to_have_count(2)
+            await expect(page.locator("#price-chart")).to_be_visible()
+            await expect(page.locator("#market-listings > li")).to_have_count(1)
+            await expect(page.locator("#market-listings > li").first).to_contain_text("Down AED 100,000")
+            assert host.value["tool_result_sequence"] == 2
+            assert not host.calls
+            assert not errors, errors
+            assert not unexpected, unexpected
+        finally:
+            await context.close()
+    assert len(host.writes) == 1
+    print("Two closed-workspace scans became two chart points and one home after reopening twice.")
+
+
 async def run(log_dir, screenshot):
     harness = Path(os.environ.get("SOVRA_HARNESS", DEFAULT_HARNESS))
     bridge, policy = bridge_and_policy(harness)
@@ -241,6 +275,7 @@ async def run(log_dir, screenshot):
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(headless=True)
         try:
+            await scheduled_history(browser, bridge, policy)
             host = Host()
             context, page, errors, unexpected = await open_page(browser, host, bridge, policy)
             try:

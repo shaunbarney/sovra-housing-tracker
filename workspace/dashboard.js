@@ -22,6 +22,7 @@
   let checks = {};
   let saved = new Set();
   let checking = "";
+  let syncing = false;
   let shown = 0;
   const PAGE = 12;
   const standalone = window.sovra?.standalone === true;
@@ -80,16 +81,15 @@
   }
 
   // "Today" for a UAE home is the UAE's day, wherever this computer is.
-  function today() {
-    return new Date(Date.now() + 4 * HOUR).toISOString().slice(0, 10);
+  function uaeDay(milliseconds = Date.now()) {
+    return new Date(milliseconds + 4 * HOUR).toISOString().slice(0, 10);
   }
 
   function titled(watch) {
     return watch.area + " · " + (watch.purpose === "rent" ? "to rent" : "for sale");
   }
 
-  function readFound(text) {
-    const found = JSON.parse(text);
+  function readFound(found) {
     if (!found || typeof found.source !== "string" || typeof found.complete !== "boolean" ||
         !Array.isArray(found.listings) || found.listings.length > 100 ||
         !found.listings.every((home) => home && typeof home.id === "string" &&
@@ -104,13 +104,13 @@
     checking = watch.area;
     render();
     try {
-      const found = readFound(await sovra.callTool("check_prices", { area: watch.area, purpose: watch.purpose }));
+      const found = readFound(JSON.parse(await sovra.callTool("check_prices", { area: watch.area, purpose: watch.purpose })));
       if (!found.listings.length) {
         return found.source + " lists no homes " + (watch.purpose === "rent" ? "to rent" : "for sale") +
           " in " + watch.area + " right now. Try a bigger area nearby, such as Abu Dhabi.";
       }
       imported = false;
-      const kept = await window.SovraHousingWorkspace.saveCheck(watch, found, new Date().toISOString(), today());
+      const kept = await window.SovraHousingWorkspace.saveCheck(watch, found, new Date().toISOString(), uaeDay());
       return kept ? "" : "The prices are on screen but not saved yet.";
     } catch (error) {
       const reason = error?.message || "The prices could not be checked.";
@@ -122,12 +122,58 @@
     }
   }
 
+  function scheduledCheck(result) {
+    const { tool, arguments: inputs, output, sequence, finished_ms } = result;
+    if (tool !== "check_prices" || typeof inputs?.area !== "string" ||
+        !["buy", "rent"].includes(inputs.purpose) || !Number.isSafeInteger(finished_ms) ||
+        !Number.isFinite(new Date(finished_ms + 4 * HOUR).getTime())) {
+      return { sequence };
+    }
+    try {
+      return {
+        sequence, watch: inputs, found: readFound(output),
+        seen: new Date(finished_ms).toISOString(), day: uaeDay(finished_ms),
+      };
+    } catch {
+      return { sequence };
+    }
+  }
+
+  async function syncScheduledChecks() {
+    if (!ready || busy || checking || syncing || imported || typeof window.sovra?.readToolResults !== "function") {
+      return !syncing;
+    }
+    syncing = true;
+    try {
+      const workspace = window.SovraHousingWorkspace;
+      let after = workspace.toolResultSequence();
+      // Save in batches so an interrupted import can resume without replaying it.
+      for (;;) {
+        const results = await sovra.readToolResults(after);
+        if (!results.length) return true;
+        const batch = results.map((result) => {
+          if (!Number.isSafeInteger(result.sequence) || result.sequence <= after) {
+            throw new Error("Sovra returned an invalid scan number.");
+          }
+          after = result.sequence;
+          return scheduledCheck(result);
+        });
+        if (!await workspace.saveScheduledChecks(batch)) return false;
+      }
+    } catch (error) {
+      say(error?.message || "Scheduled checks could not be read.");
+      return false;
+    } finally {
+      syncing = false;
+    }
+  }
+
   // Opening the page on a new day is all it takes to keep a history going.
   async function checkDue() {
     if (standalone || typeof window.sovra?.callTool !== "function") return;
     const due = savedWatches.filter((watch) => {
       const runs = watches().get(key(watch))?.runs || [];
-      return watch.active && (runs.at(-1)?.day || "") < today();
+      return watch.active && (runs.at(-1)?.day || "") < uaeDay();
     });
     const problems = [];
     for (const watch of due) {
@@ -150,7 +196,7 @@
     const status = byId("snapshot-status");
     const latest = runs.at(-1);
     const successful = runs.findLast((run) => run.status !== "failed");
-    const when = successful && (successful.day === today() ? "today" : "on " + formatDate(successful.seen));
+    const when = successful && (successful.day === uaeDay() ? "today" : "on " + formatDate(successful.seen));
     let message = "";
     if (checking) message = "Looking up prices in " + checking + "…";
     else if (watch?.own && successful) {
@@ -461,7 +507,9 @@
     ({ ready, busy, checks, saved, watches: savedWatches } = event.detail);
     render();
   });
-  window.addEventListener("housing-ready", checkDue, { once: true });
+  window.addEventListener("housing-ready", async () => {
+    if (await syncScheduledChecks()) await checkDue();
+  }, { once: true });
   window.addEventListener("sovra-theme", draw);
   new ResizeObserver(draw).observe(chart);
   watchSelect.addEventListener("change", () => { shown = 0; render(); });
@@ -549,10 +597,12 @@
     }
     const watch = watches().get(watchSelect.value);
     await refresh();
+    await syncScheduledChecks();
     if (watch && !standalone && typeof window.sovra?.callTool === "function") say(await check(watch));
   });
   if (typeof window.sovra?.readSnapshot === "function") {
     refresh();
     setInterval(refresh, 30000);
   }
+  if (typeof window.sovra?.readToolResults === "function") setInterval(syncScheduledChecks, 30000);
 })();

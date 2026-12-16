@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 - Keep price checks within the requested area when a source silently widens a search.
-- Document how to check prices in Sovra Schedules while the dashboard is closed.
+- Bring scans from Sovra Schedules into the chart and listing history after reopening.
 - **Check prices with one click.** Type an area or press Abu Dhabi and the page looks up today's asking prices itself. No scanner, feed file or terminal needed.
 - A new day's prices are checked when you open the page, with new homes and changed prices counted.
 - Save a home with the button beside it, and remove areas and saved homes.

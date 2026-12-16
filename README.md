@@ -20,12 +20,15 @@ On Sovra builds with **Run a plugin tool**, use this prompt in a daily schedule
 to check Saadiyat Island with the workspace closed:
 
 ```text
-/run-plugin io.github.shaunbarney.sovra-housing-tracker check_prices {"area":"Saadiyat Island","purpose":"buy"}
+/run-plugin --save-result io.github.shaunbarney.sovra-housing-tracker check_prices {"area":"Saadiyat Island","purpose":"buy"}
 ```
 
-For a local-folder installation, use its installed plugin ID instead. The
-scheduled listing result appears in the schedule's chat. Opening the workspace
-checks and records prices in its own history.
+Add **Saadiyat Island** to the workspace and choose **For sale** before setting
+the schedule. For a local-folder installation, use its installed plugin ID. In
+**Schedules**, choose a daily time and paste the command into **What should
+Sovra do?**. Leave Sovra running at that time. The result also appears in the
+schedule's chat. Reopen the workspace to see the saved scan in price history.
+Pause or remove the corresponding task in **Schedules** to stop source requests.
 
 ### Where the prices come from
 

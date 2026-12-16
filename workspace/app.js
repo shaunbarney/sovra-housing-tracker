@@ -14,6 +14,7 @@
       recommendation: null,
       daily_watches: [],
       price_checks: {},
+      tool_result_sequence: 0,
     };
   }
 
@@ -123,6 +124,22 @@
     }
   }
 
+  function recordScheduledChecks(book, results) {
+    for (const result of results) {
+      if (result.sequence <= book.tool_result_sequence) continue;
+      book.tool_result_sequence = result.sequence;
+      if (!result.watch || !result.found) continue;
+      const watch = book.daily_watches.find(function (saved) {
+        return saved.active && watchKey(saved) === watchKey(result.watch);
+      });
+      if (!watch) continue;
+      const last = book.price_checks[watchKey(watch)]?.runs.at(-1);
+      if (!last || last.seen < result.seen) {
+        recordCheck(book, watch, result.found, result.seen, result.day);
+      }
+    }
+  }
+
   function removeWatch(book, watch) {
     const key = watchKey(watch);
     book.daily_watches = book.daily_watches.filter(function (saved) { return watchKey(saved) !== key; });
@@ -211,6 +228,9 @@
       if (subject && reason) book.recommendation = { subject: subject, reason: reason };
     }
     book.price_checks = loadChecks(value.price_checks);
+    if (Number.isSafeInteger(value.tool_result_sequence) && value.tool_result_sequence >= 0) {
+      book.tool_result_sequence = value.tool_result_sequence;
+    }
     if (Array.isArray(value.daily_watches)) {
       value.daily_watches.slice(0, 12).forEach(function (watch) {
         if (watch && typeof watch.area === "string" && typeof watch.active === "boolean" &&
@@ -407,6 +427,7 @@
     watchKey: watchKey,
     setWatch: setWatch,
     recordCheck: recordCheck,
+    recordScheduledChecks: recordScheduledChecks,
     removeWatch: removeWatch,
     money: money,
   };
@@ -544,6 +565,15 @@
   }
 
   window.SovraHousingWorkspace = {
+    toolResultSequence: function () { return book.tool_result_sequence; },
+    saveScheduledChecks: async function (results) {
+      if (!ready || busy || saveFailed) return false;
+      await change(function (current) {
+        recordScheduledChecks(current, results);
+        return "";
+      });
+      return !saveFailed;
+    },
     updateWatch: async function (area, purpose, active) {
       if (!ready || busy) return "";
       applyDraft(function (current) { return setWatch(current, area, purpose, active); });
