@@ -1,11 +1,40 @@
 # Housing tracker
 
-Follow asking prices in an area, such as Abu Dhabi. The daily scanner keeps one
-record per source listing ID and records price changes observed between scans.
-The MIT-licensed tracker runs with Python 3.11 or newer, SQLite, and a browser
-such as Firefox or Chromium. The dashboard also works as a Sovra workspace.
+See what homes cost in an area of the UAE, such as Abu Dhabi, and watch how asking
+prices move. Works inside Sovra with nothing else to install.
 
-## Start tracking with free software
+## Use it in Sovra
+
+1. In Sovra, open **Plugins → Your plugins → Add a plugin** and add
+   `shaunbarney/sovra-housing-tracker`.
+2. Review what it asks for, choose **Allow and turn on**, then **Open workspace**.
+3. Type an area, or press **Abu Dhabi**, and choose **Check prices**.
+
+You see the typical asking price, every home it found, and a **Save** button beside
+each one. Open the page again on another day and it checks again by itself, so a
+price history builds up. **Pause** stops that; **Remove** forgets an area.
+
+In chat you can also ask *"What do homes cost on Al Reem Island?"*.
+
+### Where the prices come from
+
+Prices come from [Listint](https://listint.com/en/connect-claude-to-listint), a UAE
+property site with a free public service for assistants. It needs no account or key.
+The plugin sends the area and whether you want to buy or rent, and nothing about you.
+Listint does not list every home in the UAE, so treat the typical price as a guide.
+When Listint has no homes in an area the page says so; it never shows homes from
+somewhere else. One check reads up to 96 homes and marks larger areas as partial.
+
+Your areas, history and saved homes stay on your computer. Sovra runs the price
+checker (`prices/`, built to `plugin.wasm`) in its sandbox, where it can contact
+`api.aqaryai.com` and nothing else.
+
+## Advanced: bring your own listing feed
+
+Everything below is optional. It is for people who have their own feed and want a
+scanner that runs while Sovra is closed.
+
+## Run the scanner
 
 From a checkout of this repository, start the local browser dashboard.
 
@@ -15,7 +44,7 @@ python3 -m tracker serve
 
 Open http://127.0.0.1:8765, enter **Abu Dhabi**, choose **For sale** or
 **Annual rent**, and click **Track daily**. You can also type
-**Track Abu Dhabi daily** in the housing chat.
+**Track Abu Dhabi daily** under **Add a home yourself**.
 
 Connect a local JSON file or public HTTPS listing feed.
 
@@ -63,10 +92,6 @@ calendar day. The example below shows the format with sample data.
 - Set **complete** to false for a sample.
 - The feed accepts up to 8 MiB of UTF-8 JSON. A public URL must serve the feed directly over HTTPS.
 
-A live, free Abu Dhabi feed with individual listing IDs is still needed.
-EstateIQ publishes daily aggregate prices and yields by district.
-[EstateIQ open data](https://estateiq.ae/data)
-
 ### UAE agency XML
 
 For an agency syndication feed with a Gulf-time update stamp and listing count,
@@ -83,15 +108,15 @@ python3 -m tracker run --feed /path/to/listings.xml --xml-source example-agency
 
 - See median asking prices in AED and the dates and coverage of individual scans.
 - A hollow point marks a sample. Sale and annual rent have separate watches.
-- **Recent listings** shows unique listings and their last observed prices.
+- **Homes** shows unique listings and their last observed prices.
   Expand **Price history** to see changes. Overlapping areas share one listing
   and one price history.
 - Missing or failed scans leave previous observations available. Pause a watch
   from the dashboard to stop future scans.
 - Data lives under **~/.sovra-housing** by default. The database keeps the full
   history and the dashboard shows a preview.
-- Under **Saved homes and notes**, use the housing chat to save a property or an
-  area value, find matches and ask for a recommendation. For example, type
+- Under **Your saved homes**, choose **Add a home yourself** to save a home or a note
+  on an area, find matches and ask for a suggestion. For example, type
   **save property Oak Cottage in Riverside at 420000**.
 
 ## Optional Sovra workspace
@@ -104,12 +129,14 @@ package, turn it on and choose **Open workspace**. To sync the watch settings,
 pass **--with-sovra** before the scanner command. For a local-folder install,
 pass **--plugin-id io.github.local.<folder-name>** before the scanner command as
 well, using the plugin's ID. Automatic refresh uses the companion snapshot
-bridge. **Connect the daily scanner** also offers to open a saved snapshot.
+bridge. **Advanced: use your own price list** also opens a saved snapshot.
 [License for SovraHarness](https://github.com/Sovra-AI/SovraHarness/blob/main/LICENSE)
 
 ## Local checks
 
 ```sh
+python3 tools/build-prices.py   # only after changing prices/
+cargo test --manifest-path prices/Cargo.toml
 python3 tools/update-workspace.py --check
 python3 -m unittest discover -s tests -p 'test_*.py'
 node --test

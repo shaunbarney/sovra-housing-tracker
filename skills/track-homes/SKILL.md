@@ -8,24 +8,18 @@ metadata:
 
 # Track home prices in an area
 
-After the housing tracker plugin is enabled, open it from **Plugins** or
-**Skills** with **Open workspace**. In **Track an area**, enter the area and
-choose sale or annual rental listings, then click **Track daily**. The page's
-housing chat also accepts `Track Abu Dhabi daily` and
-`Track Abu Dhabi for rent daily`.
+For a question about prices now, call the plugin's `check_prices` tool with the
+area and `buy` or `rent`. Give the typical (median) asking price, how many homes it
+is based on and a few examples, and name Listint as the source. If `complete` is
+false, say it covers part of the homes. If the list is empty, say Listint has none
+there and suggest a larger nearby area. Never fill in prices from memory.
 
-The daily scanner needs a configured daily listing feed with stable listing IDs. Use
-**Connect the daily scanner** for setup instructions. Confirm that the
-dashboard shows a completed scan before saying live tracking is active. If
-the scanner is unavailable, the request stays saved and the page reports
-that it is waiting or that the scan failed.
+To follow prices over time, send the person to **Plugins** or **Skills** →
+**Open workspace**: type the area, choose **Buy** or **Rent**, then **Check prices**.
+The page checks again when it is opened on another day. **Pause** stops that and
+**Remove** forgets the area.
 
-**Asking prices** shows the median observed asking price, scan coverage and
-listing histories. Partial scans are marked. **Pause tracking** pauses future
-scans for the selected watch and keeps its history.
-
-In **Saved homes and notes**, the page chat also accepts
-`save property Oak Cottage in Riverside at 420000`,
-`save area Riverside value 450000`, `find in Riverside under 500000`, and
-`recommend`. The recommendation uses the notebook's saved prices and area
-values.
+**Save** beside a home keeps it under **Your saved homes**. **Add a home yourself**
+accepts sentences such as `save property Oak Cottage in Riverside at 420000`,
+`save area Riverside value 450000`, `find in Riverside under 500000` and
+`recommend`.

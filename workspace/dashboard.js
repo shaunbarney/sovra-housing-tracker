@@ -19,6 +19,12 @@
   let failure = "";
   let pointRuns = [];
   let liveData = "";
+  let checks = {};
+  let saved = new Set();
+  let checking = "";
+  let shown = 0;
+  const PAGE = 12;
+  const standalone = window.sovra?.standalone === true;
   const DAY = 86400000;
   const HOUR = 3600000;
 
@@ -58,9 +64,81 @@
   function watches() {
     const entries = new Map((snapshot?.watches || []).map((watch) => [key(watch), watch]));
     for (const watch of savedWatches) {
-      entries.set(key(watch), { ...entries.get(key(watch)), ...watch, saved: true });
+      const id = key(watch);
+      let history = entries.get(id);
+      const own = imported ? null : checks[id];
+      // With both a scanner and this page's own checks, show the newer.
+      if (own && !((history?.runs.at(-1)?.seen || "") > own.runs.at(-1)?.seen)) {
+        history = {
+          runs: own.runs, listings: own.listings, own: true,
+          listing_count: own.runs.at(-1)?.observed,
+        };
+      }
+      entries.set(id, { ...history, ...watch, saved: true });
     }
     return entries;
+  }
+
+  // "Today" for a UAE home is the UAE's day, wherever this computer is.
+  function today() {
+    return new Date(Date.now() + 4 * HOUR).toISOString().slice(0, 10);
+  }
+
+  function titled(watch) {
+    return watch.area + " · " + (watch.purpose === "rent" ? "to rent" : "for sale");
+  }
+
+  function readFound(text) {
+    const found = JSON.parse(text);
+    if (!found || typeof found.source !== "string" || typeof found.complete !== "boolean" ||
+        !Array.isArray(found.listings) || found.listings.length > 100 ||
+        !found.listings.every((home) => home && typeof home.id === "string" &&
+          typeof home.title === "string" && Number.isSafeInteger(home.price) && home.price > 0)) {
+      throw new Error("The prices came back in a form this page cannot read.");
+    }
+    return found;
+  }
+
+  // Looks up one area and saves what it found. Returns a sentence when it could not.
+  async function check(watch) {
+    checking = watch.area;
+    render();
+    try {
+      const found = readFound(await sovra.callTool("check_prices", { area: watch.area, purpose: watch.purpose }));
+      if (!found.listings.length) {
+        return found.source + " lists no homes " + (watch.purpose === "rent" ? "to rent" : "for sale") +
+          " in " + watch.area + " right now. Try a bigger area nearby, such as Abu Dhabi.";
+      }
+      imported = false;
+      const kept = await window.SovraHousingWorkspace.saveCheck(watch, found, new Date().toISOString(), today());
+      return kept ? "" : "The prices are on screen but not saved yet.";
+    } catch (error) {
+      const reason = error?.message || "The prices could not be checked.";
+      return /not (?:one of|declared|available)|no tool/i.test(reason)
+        ? "Update this plugin in Plugins to check prices here." : reason;
+    } finally {
+      checking = "";
+      render();
+    }
+  }
+
+  // Opening the page on a new day is all it takes to keep a history going.
+  async function checkDue() {
+    if (standalone || typeof window.sovra?.callTool !== "function") return;
+    const due = savedWatches.filter((watch) => {
+      const runs = watches().get(key(watch))?.runs || [];
+      return watch.active && (runs.at(-1)?.day || "") < today();
+    });
+    const problems = [];
+    for (const watch of due) {
+      const problem = await check(watch);
+      if (problem) problems.push(problem);
+    }
+    if (problems.length) say(problems[0]);
+  }
+
+  function say(message) {
+    byId("watch-status").textContent = message;
   }
 
   function formatDate(value) {
@@ -72,26 +150,30 @@
     const status = byId("snapshot-status");
     const latest = runs.at(-1);
     const successful = runs.findLast((run) => run.status !== "failed");
-    let message = "Waiting for a housing scan.";
-    if (watch?.active === false || watch?.active === 0) message = "Tracking paused. Earlier scans are still available.";
-    else if (watch && !latest) message = "Waiting for the first scan. The daily scanner must be running.";
-    if (latest?.status === "failed" && watch.active) {
-      message = "Latest scan failed. " + (typeof latest.error === "string" ? latest.error : "");
-      if (successful) message += " Showing the scan from " + formatDate(successful.seen) + ".";
-    } else if (successful && watch.active) {
-      message = "Last scanned " + formatDate(successful.seen) + " · " +
-        (successful.status === "sample" ? "Sample of source results" : "Complete source scan");
+    const when = successful && (successful.day === today() ? "today" : "on " + formatDate(successful.seen));
+    let message = "";
+    if (checking) message = "Looking up prices in " + checking + "…";
+    else if (watch?.own && successful) {
+      message = "Checked " + when + " on " + (watch.listings[0]?.source || "Listint") + ". " + (watch.active
+        ? "Open this page on another day and it checks again by itself."
+        : "Paused, so it will not check again by itself.");
+      if (successful.status === "sample") message += " There are more homes than it can read, so this is a part of them.";
+    } else if (watch && !watch.active) message = "Paused. Earlier checks are kept.";
+    else if (latest?.status === "failed") {
+      message = "The last check did not work. " + (typeof latest.error === "string" ? latest.error : "");
+      if (successful) message += " Showing prices from " + formatDate(successful.seen) + ".";
+    } else if (successful) {
+      message = "Checked " + when + (successful.status === "sample" ? " · part of the homes listed" : " · every home listed");
+    } else if (watch) {
+      message = standalone ? "Waiting for the first scan. The daily scanner must be running."
+        : "Not checked yet. Choose Check again to look up prices.";
     }
     if (failure) message += " " + failure;
-    if (imported) {
-      message += " Opened from a saved snapshot.";
-    } else if (watch?.active) {
+    if (imported) message += " Opened from a file.";
+    else if (watch?.active && !watch.own && !checking && latest) {
       const now = Date.now();
-      const gulfTime = now + 4 * HOUR;
-      const expectedDay = new Date(gulfTime - HOUR).toISOString().slice(0, 10);
-      if (latest && latest.day < expectedDay) {
-        message += " A scheduled daily scan is missing.";
-      }
+      const expectedDay = new Date(now + 3 * HOUR).toISOString().slice(0, 10);
+      if (latest.day < expectedDay) message += " A daily scan is missing.";
       if (snapshot && now - Date.parse(snapshot.updated_at) > 45 * 60 * 1000) {
         message += " No recent update from the scanner.";
       }
@@ -103,8 +185,7 @@
     const last = watchSelect.value;
     const options = [];
     for (const [id, watch] of entries) {
-      const scope = watch.purpose === "rent" ? "annual rent" : "for sale";
-      const option = make("option", watch.area + " · " + scope);
+      const option = make("option", titled(watch));
       option.value = id;
       options.push(option);
     }
@@ -116,6 +197,9 @@
       if (entries.has(last)) watchSelect.value = last;
     }
     watchSelect.disabled = options.length === 0;
+    byId("watch-picker").hidden = options.length < 2;
+    byId("market").hidden = options.length === 0 && !checking;
+    byId("ideas").hidden = options.length > 0;
   }
 
   function renderChart(runs, purpose) {
@@ -126,9 +210,11 @@
       return time > latestDay - days * DAY && Number.isFinite(run.median_price);
     });
     byId("chart-note").textContent = pointRuns.length
-      ? "AED " + (purpose === "rent" ? "per year. " : "per home. ") +
-        "Hollow points show partial scans. The homes in each scan can change."
-      : "A scan with asking prices is needed to draw the chart.";
+      ? (purpose === "rent" ? "AED for a year's rent. " : "AED. ") + "Half of the homes ask more than this and half ask less." +
+        (pointRuns.some((run) => run.status === "sample") ? " Hollow points cover only part of the homes." : "")
+      : "";
+    // One point is not a trend: say what to do instead of drawing an empty chart.
+    byId("chart-panel").hidden = runs.length < 2;
     chart.hidden = pointRuns.length === 0;
     const dates = byId("chart-dates");
     const labels = pointRuns.length ? [pointRuns[0].day] : [];
@@ -141,10 +227,21 @@
     const entries = watches();
     updateSelect(entries);
     const watch = entries.get(watchSelect.value);
+    const idle = ready && !busy && !checking;
+    const canCheck = !standalone && typeof window.sovra?.callTool === "function";
+    byId("market-title").textContent = watch ? titled(watch) : "Asking prices";
     const pause = byId("watch-pause");
     pause.hidden = !watch?.saved;
-    pause.disabled = busy || !ready;
-    pause.textContent = watch?.active ? "Pause tracking" : "Resume tracking";
+    pause.disabled = !idle;
+    pause.textContent = watch?.active ? "Pause" : "Resume";
+    byId("watch-remove").hidden = !watch?.saved;
+    byId("watch-remove").disabled = !idle;
+    byId("snapshot-refresh").hidden = !watch || (!canCheck && typeof window.sovra?.readSnapshot !== "function");
+    byId("snapshot-refresh").disabled = !idle;
+    const add = byId("watch-add");
+    add.disabled = !idle;
+    add.textContent = checking ? "Checking…" : canCheck ? "Check prices" : "Track daily";
+    for (const idea of byId("ideas").children) idea.disabled = !idle;
     const runs = (watch?.runs || []).filter((run) => run && ["complete", "sample", "failed"].includes(run.status));
     const successful = runs.findLast((run) => run.status !== "failed");
     updateStatus(watch, runs);
@@ -154,11 +251,16 @@
 
     const metrics = byId("market-metrics");
     metrics.replaceChildren();
+    const count = (value) => Number.isSafeInteger(value) ? number.format(value) : "—";
+    const started = successful?.first || (runs.length === 1 && successful);
     for (const [label, value] of [
-      ["Median asking price", Number.isFinite(successful?.median_price) ? money.format(successful.median_price) : "—"],
-      ["Listings seen in scan", Number.isSafeInteger(successful?.observed) ? number.format(successful.observed) : "—"],
-      ["First seen in scan", Number.isSafeInteger(successful?.new_count) ? number.format(successful.new_count) : "—"],
-      ["Price changes in scan", Number.isSafeInteger(successful?.change_count) ? number.format(successful.change_count) : "—"],
+      [watch.purpose === "rent" ? "Typical yearly rent" : "Typical asking price",
+        Number.isFinite(successful?.median_price) ? money.format(successful.median_price) : "—"],
+      ["Homes found", count(successful?.observed)],
+      ...(started ? [] : [
+        ["New since the check before", count(successful?.new_count)],
+        ["Changed price", count(successful?.change_count)],
+      ]),
     ]) {
       const card = make("div");
       card.append(make("dt", label), make("dd", value));
@@ -166,10 +268,10 @@
     }
     renderChart(runs, watch.purpose);
     byId("scan-history").replaceChildren(...runs.slice().reverse().map((run) => {
-      const coverage = run.status === "failed" ? "Failed" : run.status === "sample" ? "Sample" : "Complete";
+      const coverage = run.status === "failed" ? "Did not work" : run.status === "sample" ? "Part of the homes" : "Every home";
       const details = run.status === "failed" ? (typeof run.error === "string" ? run.error : "")
-        : number.format(run.observed) + " seen of " + number.format(run.total) + " reported" +
-          (Number.isFinite(run.median_price) ? " · median " + money.format(run.median_price) : "") +
+        : number.format(run.observed) + (run.total > run.observed ? " of " + number.format(run.total) : "") + " homes" +
+          (Number.isFinite(run.median_price) ? " · typical " + money.format(run.median_price) : "") +
           (validCount(run.detail_count) && run.detail_count > 0 ? " · " + run.detail_count + " earlier listings checked" : "") +
           (typeof run.detail_error === "string" ? " · Earlier listing checks stopped. " + run.detail_error : "");
       return make("li", formatDate(run.seen) + " · " + coverage + " · " + details);
@@ -177,35 +279,67 @@
     renderListings();
   }
 
+  function describe(home) {
+    return [
+      home.kind,
+      home.beds === 0 ? "Studio" : home.beds > 0 ? home.beds + (home.beds === 1 ? " bedroom" : " bedrooms") : "",
+      home.sqft > 0 ? number.format(home.sqft) + " sq ft" : "",
+      home.place,
+    ].filter((part) => typeof part === "string" && part).join(" · ");
+  }
+
   function renderListings() {
     const watch = watches().get(watchSelect.value);
     const query = byId("listing-filter").value.toLowerCase().trim();
-    const list = byId("market-listings");
+    const latest = (watch?.runs || []).findLast((run) => run.status !== "failed")?.seen;
     const listings = (watch?.listings || []).filter((item) =>
       item && typeof item.title === "string" && typeof item.external_id === "string" &&
       Number.isSafeInteger(item.price));
     const matching = listings.filter((item) =>
-      (item.title + " " + item.external_id).toLowerCase().includes(query));
+      (item.title + " " + (item.place || "") + " " + item.external_id).toLowerCase().includes(query));
+    const order = byId("listing-sort").value;
+    if (order !== "new") matching.sort((a, b) => (order === "low" ? 1 : -1) * (a.price - b.price));
     const summary = byId("listing-summary");
-    summary.textContent = Number.isSafeInteger(watch?.listing_count)
-      ? number.format(matching.length) + " shown · " + number.format(watch.listing_count) + " distinct listings tracked"
-      : "No recent listings to show.";
-    if (snapshot?.preview_limited) summary.textContent += " · Compact preview";
-    list.replaceChildren(...matching.map((listing) => {
+    summary.textContent = !listings.length ? "No homes to show."
+      : query ? number.format(matching.length) + " of " + number.format(listings.length) + " homes match"
+      : watch.listing_count > listings.length
+        ? "Showing " + number.format(listings.length) + " of " + number.format(watch.listing_count) + " homes" : "";
+    const limit = Math.max(PAGE, shown);
+    byId("listing-more").hidden = matching.length <= limit;
+    byId("market-listings").replaceChildren(...matching.slice(0, limit).map((listing) => {
       const element = make("li");
-      const header = make("div", undefined, "listing-heading");
-      header.append(make("strong", listing.title), make("strong", money.format(listing.price)));
-      element.append(header, make("p", (listing.source === "bayut" ? "Bayut" : (listing.source || "Listing")) + " " + listing.external_id + " · Last seen " +
-        formatDate(listing.last_seen), "muted"));
+      const about = make("div");
+      const facts = describe(listing);
+      about.append(make("strong", listing.title || "Home"));
+      if (facts) about.append(make("p", facts, "muted home-details"));
+      const gone = listing.last_seen !== latest && formatDate(listing.last_seen) !== formatDate(latest);
+      about.append(make("p", (listing.source === "bayut" ? "Bayut" : listing.source || "Listing") +
+        " " + listing.external_id + (gone ? " · No longer listed, last seen " + formatDate(listing.last_seen) : ""),
+      "muted home-details"));
+      const side = make("div", undefined, "price");
+      side.append(make("strong", money.format(listing.price)));
+      const name = listing.title + " (" + listing.external_id + ")";
+      const kept = saved.has(window.SovraHousingWorkspace.homeId(name));
+      const save = make("button", kept ? "Saved" : "Save", "quiet");
+      save.type = "button";
+      save.disabled = kept || !ready || busy || Boolean(checking);
+      save.setAttribute("aria-label", (kept ? "Saved: " : "Save ") + listing.title);
+      save.addEventListener("click", () => {
+        window.SovraHousingWorkspace.saveHome(name, watch.area, listing.price);
+      });
+      const action = make("div");
+      action.append(save);
+      side.append(action);
+      element.append(about, side);
       const prices = Array.isArray(listing.prices) ? listing.prices.filter((price) =>
         price && Number.isSafeInteger(price.price)) : [];
       if (prices.length > 1) {
-        const history = make("details");
+        const history = make("details", undefined, "home-details");
         const values = make("ol");
-        const previous = prices.at(-2).price;
-        const delta = listing.price - previous;
-        const change = delta === 0 ? "" : " · " + (delta < 0 ? "Down " : "Up ") + money.format(Math.abs(delta));
-        history.append(make("summary", "Price history" + change), values);
+        const delta = listing.price - prices.at(-2).price;
+        const title = make("summary", "Price history");
+        if (delta) title.append(" · ", make("span", (delta < 0 ? "Down " : "Up ") + money.format(Math.abs(delta)), delta < 0 ? "down" : "up"));
+        history.append(title, values);
         for (const price of prices.slice().reverse()) {
           values.append(make("li", formatDate(price.seen) + " · " + money.format(price.price)));
         }
@@ -324,25 +458,46 @@
   }
 
   window.addEventListener("housing-book", (event) => {
-    ({ ready, busy, watches: savedWatches } = event.detail);
+    ({ ready, busy, checks, saved, watches: savedWatches } = event.detail);
     render();
   });
+  window.addEventListener("housing-ready", checkDue, { once: true });
   window.addEventListener("sovra-theme", draw);
   new ResizeObserver(draw).observe(chart);
-  watchSelect.addEventListener("change", render);
+  watchSelect.addEventListener("change", () => { shown = 0; render(); });
+  byId("listing-sort").addEventListener("change", renderListings);
+  byId("listing-more").addEventListener("click", () => { shown = Math.max(PAGE, shown) + PAGE; renderListings(); });
   byId("chart-range").addEventListener("change", render);
   byId("listing-filter").addEventListener("input", renderListings);
   byId("watch-add").addEventListener("click", async () => {
-    const area = byId("watch-area").value;
+    const field = byId("watch-area");
     const purpose = byId("watch-purpose").value;
-    const message = await window.SovraHousingWorkspace.updateWatch(area, purpose, true);
-    byId("watch-status").textContent = message;
-    if (message.startsWith("Daily tracking requested")) {
-      const cleaned = area.normalize("NFKC").trim().replace(/\s+/gu, " ");
-      watchSelect.value = key({ area: cleaned, purpose });
-      byId("watch-area").value = "";
-      render();
+    // The example in the empty box is a real answer, so it works as one.
+    const area = (field.value || field.placeholder).normalize("NFKC").trim().replace(/\s+/gu, " ");
+    if (!standalone && typeof window.sovra?.callTool === "function") {
+      const known = [...watches().values()].find((watch) => key(watch) === key({ area, purpose }));
+      if (!known && savedWatches.length >= 12) {
+        say("You are following 12 areas, which is the most. Remove one first.");
+        return;
+      }
+      say("");
+      const problem = await check({ area: known?.area || area, purpose });
+      say(problem);
+      if (problem) return;
+    } else {
+      const message = await window.SovraHousingWorkspace.updateWatch(area, purpose, true);
+      say(message);
+      if (!message.startsWith("Daily tracking requested")) return;
     }
+    watchSelect.value = key({ area, purpose });
+    field.value = "";
+    shown = 0;
+    render();
+  });
+  byId("ideas").addEventListener("click", (event) => {
+    if (!event.target.dataset.area) return;
+    byId("watch-area").value = event.target.dataset.area;
+    byId("watch-add").click();
   });
   byId("watch-area").addEventListener("keydown", (event) => {
     if (event.key === "Enter") byId("watch-add").click();
@@ -350,7 +505,22 @@
   byId("watch-pause").addEventListener("click", async () => {
     const watch = watches().get(watchSelect.value);
     if (!watch?.saved) return;
-    byId("watch-status").textContent = await window.SovraHousingWorkspace.updateWatch(watch.area, watch.purpose, !watch.active);
+    await window.SovraHousingWorkspace.updateWatch(watch.area, watch.purpose, !watch.active);
+    say("");
+  });
+  // Removing forgets a history that cannot be fetched again, so it asks once.
+  const remove = byId("watch-remove");
+  const calm = () => { remove.textContent = "Remove"; };
+  remove.addEventListener("blur", calm);
+  remove.addEventListener("click", async () => {
+    const watch = watches().get(watchSelect.value);
+    if (!watch?.saved) return;
+    if (remove.textContent === "Remove") {
+      remove.textContent = "Remove and forget its history?";
+      return;
+    }
+    calm();
+    await window.SovraHousingWorkspace.removeWatch(watch);
   });
   byId("snapshot-import").addEventListener("change", async (event) => {
     const file = event.target.files[0];
@@ -366,21 +536,22 @@
     event.target.value = "";
     render();
   });
-  if (!window.sovra?.standalone) {
+  if (!standalone) {
     const help = byId("collector-help").querySelector("code");
     help.textContent = help.textContent.replace("-m tracker ", "-m tracker --with-sovra ");
   }
+  byId("snapshot-refresh").addEventListener("click", async () => {
+    if (imported) {
+      imported = false;
+      snapshot = null;
+      liveData = "";
+      render();
+    }
+    const watch = watches().get(watchSelect.value);
+    await refresh();
+    if (watch && !standalone && typeof window.sovra?.callTool === "function") say(await check(watch));
+  });
   if (typeof window.sovra?.readSnapshot === "function") {
-    byId("snapshot-refresh").hidden = false;
-    byId("snapshot-refresh").addEventListener("click", () => {
-      if (imported) {
-        imported = false;
-        snapshot = null;
-        liveData = "";
-        render();
-      }
-      refresh();
-    });
     refresh();
     setInterval(refresh, 30000);
   }

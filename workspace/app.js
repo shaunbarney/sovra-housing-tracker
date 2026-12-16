@@ -13,7 +13,127 @@
       criteria: { area: null, max_value: null },
       recommendation: null,
       daily_watches: [],
+      price_checks: {},
     };
+  }
+
+  const money = new Intl.NumberFormat("en-AE", {
+    style: "currency", currency: "AED", maximumFractionDigits: 0,
+  });
+
+  // The whole workspace save may hold 64 KB. Leave room for homes and notes.
+  const CHECK_BYTES = 48 * 1024;
+  const MAX_RUNS = 90;
+  const MAX_KNOWN = 400;
+
+  function bytes(value) {
+    return encodeURIComponent(JSON.stringify(value)).replace(/%../g, "x").length;
+  }
+
+  function median(values) {
+    if (!values.length) return null;
+    const sorted = values.slice().sort(function (a, b) { return a - b; });
+    const middle = sorted.length >> 1;
+    return sorted.length % 2 ? sorted[middle] : Math.round((sorted[middle - 1] + sorted[middle]) / 2);
+  }
+
+  function object(value) {
+    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+  }
+
+  function loadChecks(value) {
+    const checks = {};
+    Object.entries(object(value) || {}).slice(0, 12).forEach(function (entry) {
+      const saved = object(entry[1]);
+      if (!saved || !Array.isArray(saved.runs) || !Array.isArray(saved.listings)) return;
+      const known = {};
+      Object.entries(object(saved.known) || {}).slice(-MAX_KNOWN).forEach(function (price) {
+        if (positiveInteger(price[1]) !== null) known[price[0]] = price[1];
+      });
+      checks[entry[0]] = {
+        runs: saved.runs.filter(object).slice(-MAX_RUNS),
+        listings: saved.listings.filter(object),
+        known: known,
+      };
+    });
+    return checks;
+  }
+
+  // Adds one look at the market to an area's history. Checking twice in a day
+  // updates that day, so a chart point is always one day.
+  function recordCheck(book, watch, found, seen, day) {
+    const key = watchKey(watch);
+    const before = book.price_checks[key] || { runs: [], listings: [], known: {} };
+    const earlier = new Map(before.listings.map(function (item) { return [item.external_id, item]; }));
+    const known = Object.assign({}, before.known);
+    const first = before.runs.length === 0;
+    let added = 0;
+    let changed = 0;
+    const listings = found.listings.map(function (home) {
+      const previous = known[home.id];
+      const saved = earlier.get(home.id);
+      const prices = saved ? saved.prices.slice() : [];
+      if (previous === undefined) added++;
+      else if (previous !== home.price) changed++;
+      if (!prices.length && previous !== undefined && previous !== home.price) {
+        prices.push({ seen: before.runs.at(-1).seen, price: previous });
+      }
+      if (!prices.length || prices.at(-1).price !== home.price) prices.push({ seen: seen, price: home.price });
+      // Delete first: the newest homes stay last, and the oldest are dropped.
+      delete known[home.id];
+      known[home.id] = home.price;
+      earlier.delete(home.id);
+      return {
+        source: found.source, external_id: home.id, title: home.title, price: home.price,
+        beds: home.beds, sqft: home.sqft, kind: home.kind, place: home.place,
+        first_seen: saved ? saved.first_seen : seen, last_seen: seen, prices: prices.slice(-8),
+      };
+    });
+    const sameDay = before.runs.length && before.runs.at(-1).day === day ? before.runs.at(-1) : null;
+    const run = {
+      day: day, seen: seen, status: found.complete ? "complete" : "sample",
+      total: listings.length, observed: listings.length,
+      median_price: median(listings.map(function (home) { return home.price; })),
+      new_count: added + (sameDay ? sameDay.new_count : 0),
+      change_count: changed + (sameDay ? sameDay.change_count : 0),
+      first: first || Boolean(sameDay && sameDay.first),
+    };
+    book.price_checks[key] = {
+      runs: before.runs.slice(0, sameDay ? -1 : undefined).concat(run).slice(-MAX_RUNS),
+      listings: listings.concat(Array.from(earlier.values())),
+      known: Object.fromEntries(Object.entries(known).slice(-MAX_KNOWN)),
+    };
+    trimChecks(book);
+  }
+
+  // Shares the space fairly: history and prices outlive listing details.
+  function trimChecks(book) {
+    for (const limit of [96, 60, 40, 25, 15, 8, 4, 1]) {
+      Object.values(book.price_checks).forEach(function (check) {
+        check.listings = check.listings.slice(0, limit);
+      });
+      if (bytes(book.price_checks) <= CHECK_BYTES) return;
+    }
+    for (const limit of [200, 100, 40]) {
+      Object.values(book.price_checks).forEach(function (check) {
+        check.known = Object.fromEntries(Object.entries(check.known).slice(-limit));
+        check.runs = check.runs.slice(-Math.max(14, limit / 4));
+      });
+      if (bytes(book.price_checks) <= CHECK_BYTES) return;
+    }
+  }
+
+  function removeWatch(book, watch) {
+    const key = watchKey(watch);
+    book.daily_watches = book.daily_watches.filter(function (saved) { return watchKey(saved) !== key; });
+    delete book.price_checks[key];
+    return "Removed " + watch.area + ".";
+  }
+
+  function removeProperty(book, id) {
+    book.properties = book.properties.filter(function (saved) { return saved.id !== id; });
+    book.recommendation = null;
+    return "Removed.";
   }
 
   function slug(name) {
@@ -90,6 +210,7 @@
       const reason = recommendation.reason.trim();
       if (subject && reason) book.recommendation = { subject: subject, reason: reason };
     }
+    book.price_checks = loadChecks(value.price_checks);
     if (Array.isArray(value.daily_watches)) {
       value.daily_watches.slice(0, 12).forEach(function (watch) {
         if (watch && typeof watch.area === "string" && typeof watch.active === "boolean" &&
@@ -143,15 +264,15 @@
   function propertyReason(book, property) {
     let reason;
     if (book.criteria.max_value != null) {
-      reason = property.name + " in " + property.area + " is listed at " + property.value +
-        ", which is under your limit of " + book.criteria.max_value + ".";
+      reason = property.name + " in " + property.area + " is listed at " + money.format(property.value) +
+        ", which is under your limit of " + money.format(book.criteria.max_value) + ".";
     } else {
-      reason = property.name + " in " + property.area + " is the lowest saved value at " +
-        property.value + ".";
+      reason = property.name + " in " + property.area + " is the lowest price you saved, at " +
+        money.format(property.value) + ".";
     }
     const area = findArea(book, property.area);
     if (area) {
-      reason += " The saved area value for " + area.area + " is " + area.value + ".";
+      reason += " The saved area value for " + area.area + " is " + money.format(area.value) + ".";
     }
     return reason;
   }
@@ -159,7 +280,7 @@
   function areaRecommendation(area) {
     return {
       subject: area.area,
-      reason: "No saved property fits. The saved area value for " + area.area + " is " + area.value + ".",
+      reason: "No saved property fits. The saved area value for " + area.area + " is " + money.format(area.value) + ".",
     };
   }
 
@@ -197,7 +318,7 @@
     const property = { id: slug(name), name: name, area: area, value: value };
     upsert(book.properties, property);
     book.recommendation = null;
-    return "Saved property " + property.name + " in " + property.area + " at " + property.value + ".";
+    return "Saved property " + property.name + " in " + property.area + " at " + money.format(property.value) + ".";
   }
 
   function saveArea(book, rest) {
@@ -212,7 +333,7 @@
     const saved = { id: slug(area), area: area, value: value };
     upsert(book.area_values, saved);
     book.recommendation = null;
-    return "Saved area " + saved.area + " at " + saved.value + ".";
+    return "Saved area " + saved.area + " at " + money.format(saved.value) + ".";
   }
 
   function find(book, text) {
@@ -274,7 +395,7 @@
       return find(book, trimmed);
     }
     if (lower.indexOf("recommend") >= 0 || lower.startsWith("what should")) return recommend(book);
-    return "Tell me to save a property, save an area value, find matches, or recommend.";
+    return "Try: save property Oak Cottage in Riverside at 420000. You can also type find in Riverside under 500000, or recommend.";
   }
 
   const api = {
@@ -285,6 +406,9 @@
     recommendationFor: recommendationFor,
     watchKey: watchKey,
     setWatch: setWatch,
+    recordCheck: recordCheck,
+    removeWatch: removeWatch,
+    money: money,
   };
   window.SovraHousing = api;
 
@@ -310,47 +434,69 @@
     book.properties.forEach(function (property) {
       const item = document.createElement("li");
       item.id = "housing-property-" + property.id;
-      item.textContent = "property " + property.name + " in " + property.area + " value " + property.value;
+      const words = document.createElement("span");
+      const name = document.createElement("strong");
+      name.textContent = property.name;
+      words.append(name, " in " + property.area + " · " + money.format(property.value));
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "quiet";
+      remove.textContent = "Remove";
+      remove.disabled = busy || !ready;
+      remove.setAttribute("aria-label", "Remove " + property.name);
+      remove.addEventListener("click", function () {
+        change(function (current) { return removeProperty(current, property.id); });
+      });
+      item.append(words, remove);
       properties.append(item);
     });
     if (!book.properties.length) {
       const empty = document.createElement("li");
       empty.className = "muted";
-      empty.textContent = "No property saved yet.";
+      empty.textContent = "Nothing saved yet. Choose Save beside a home above to keep it here.";
       properties.append(empty);
     }
     book.area_values.forEach(function (area) {
       const item = document.createElement("li");
       item.id = "housing-area-" + area.id;
-      item.textContent = "area " + area.area + " value " + area.value;
+      item.textContent = area.area + " · " + money.format(area.value);
       areas.append(item);
     });
-    if (!book.area_values.length) {
-      const empty = document.createElement("li");
-      empty.className = "muted";
-      empty.textContent = "No area value saved yet.";
-      areas.append(empty);
-    }
+    byId("area-values").hidden = !book.area_values.length;
     const matches = matchingProperties(book).map(function (property) { return property.name; });
+    const filtered = book.criteria.area != null || book.criteria.max_value != null;
+    byId("matches").hidden = !filtered;
     byId("matches").textContent = matches.length
-      ? "Matching properties: " + matches.join(", ") + "."
-      : "No saved property matches yet.";
+      ? "Matching homes: " + matches.join(", ") + "."
+      : "No saved home matches.";
+    byId("housing-recommendation").hidden = !book.recommendation;
     byId("recommendation-text").textContent = book.recommendation
-      ? "Recommendation: " + book.recommendation.subject + ". " + book.recommendation.reason
-      : "No recommendation yet.";
+      ? book.recommendation.subject + ". " + book.recommendation.reason : "";
     byId("notice").textContent = notice;
     byId("housing-chat-send").disabled = busy;
     byId("housing-retry").hidden = !saveFailed;
     byId("housing-retry").disabled = busy;
     byId("watch-add").disabled = !ready || busy;
     window.dispatchEvent(new CustomEvent("housing-book", {
-      detail: { watches: book.daily_watches, ready, busy, saveFailed },
+      detail: {
+        watches: book.daily_watches, checks: book.price_checks, ready, busy, saveFailed,
+        saved: new Set(book.properties.map(function (property) { return property.id; })),
+      },
     }));
+    // Every change here is saved at once, so leaving only risks a failed save.
+    if (typeof sovra.setUnsaved === "function") sovra.setUnsaved(saveFailed || busy);
   }
 
   function applyDraft(action) {
     draftActions.push(action);
     notice = action(book);
+  }
+
+  function change(action) {
+    if (!ready || busy) return Promise.resolve();
+    applyDraft(action);
+    render();
+    return save();
   }
 
   async function save(rebase = false) {
@@ -368,7 +514,7 @@
       const saved = await sovra.saveState(book, revision);
       revision = saved.revision;
       book = loadBook(saved.value);
-      setStatus("Saved on this computer.");
+      setStatus("Saved");
       byId("error").textContent = "";
       saveFailed = false;
       draftActions = [];
@@ -404,6 +550,27 @@
       await save();
       return saveFailed ? "The watch is still on screen. Retry saving to apply it." : notice;
     },
+    saveCheck: async function (watch, found, seen, day) {
+      await change(function (current) {
+        // Checking a paused area by hand does not switch its daily checks back on.
+        const followed = current.daily_watches.some(function (saved) { return watchKey(saved) === watchKey(watch); });
+        if (!followed) setWatch(current, watch.area, watch.purpose, true);
+        recordCheck(current, watch, found, seen, day);
+        return "";
+      });
+      return !saveFailed;
+    },
+    removeWatch: function (watch) {
+      return change(function (current) { return removeWatch(current, watch); });
+    },
+    saveHome: function (name, area, value) {
+      return change(function (current) {
+        upsert(current.properties, { id: slug(name), name: name, area: area, value: value });
+        current.recommendation = null;
+        return "Saved " + name + ".";
+      });
+    },
+    homeId: slug,
   };
   byId("housing-retry").addEventListener("click", function () { save(true); });
 
@@ -430,12 +597,13 @@
       if (lines.length) {
         await save();
       } else {
-        setStatus("Ready.");
+        setStatus("");
         render();
       }
+      window.dispatchEvent(new CustomEvent("housing-ready"));
     } catch (error) {
       byId("error").textContent = error && error.message ? error.message : "The saved homes could not be read.";
-      setStatus("Your saved homes have not been changed. Choose Reopen to try again.");
+      setStatus("Your saved homes are safe. Choose Reopen at the top to try again.");
     }
   })();
 })();

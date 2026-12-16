@@ -3,56 +3,58 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Homes</title>
+  <title>Home prices</title>
   <link rel="stylesheet" href="styles.css">
   <script src="app.js" defer></script>
   <script src="dashboard.js" defer></script>
 </head>
 <body>
   <main>
-    <header>
-      <h1>Housing tracker</h1>
-      <p class="muted">Follow asking prices in the areas you care about.</p>
-    </header>
-    <p id="status" role="status">Loading your saved homes…</p>
-    <p id="error" role="alert"></p>
-    <section class="watch-panel" aria-labelledby="watch-title">
-      <h2 id="watch-title">Track an area</h2>
+    <section class="panel" aria-labelledby="watch-title">
+      <h1 id="watch-title">What do homes cost in…</h1>
       <div class="form-row">
-        <label for="watch-area">Area
-          <input id="watch-area" maxlength="120" placeholder="Abu Dhabi" autocomplete="off">
+        <label class="grow" for="watch-area">Area
+          <input id="watch-area" maxlength="120" placeholder="Abu Dhabi" autocomplete="off" list="area-ideas">
         </label>
-        <label for="watch-purpose">Listings
-          <select id="watch-purpose"><option value="buy">For sale</option><option value="rent">Annual rent</option></select>
+        <datalist id="area-ideas">
+          <option value="Abu Dhabi"></option><option value="Al Reem Island"></option>
+          <option value="Yas Island"></option><option value="Saadiyat Island"></option>
+          <option value="Al Raha Beach"></option><option value="Masdar City"></option>
+          <option value="Khalifa City"></option><option value="Dubai"></option>
+        </datalist>
+        <label for="watch-purpose">Looking to
+          <select id="watch-purpose"><option value="buy">Buy</option><option value="rent">Rent</option></select>
         </label>
-        <button id="watch-add" type="button" class="primary" disabled>Track daily</button>
+        <button id="watch-add" type="button" class="primary" disabled>Check prices</button>
       </div>
-      <p id="watch-status" class="muted" role="status"></p>
-      <details id="collector-help">
-        <summary>Connect the daily scanner</summary>
-        <p>The scanner reads a listing feed while this page is closed. Use a feed that supplies stable listing IDs and daily prices.</p>
-        <p>On Linux, use <code>python3 -m tracker install-service --feed /path/to/listings.json</code> to start it at sign-in.</p>
-        <label for="snapshot-import">Or open a saved housing snapshot
-          <input id="snapshot-import" type="file" accept=".json,application/json">
-        </label>
-      </details>
+      <div id="ideas" class="ideas" aria-label="Popular areas">
+        <button type="button" data-area="Abu Dhabi">Abu Dhabi</button>
+        <button type="button" data-area="Al Reem Island">Al Reem Island</button>
+        <button type="button" data-area="Yas Island">Yas Island</button>
+        <button type="button" data-area="Masdar City">Masdar City</button>
+      </div>
+      <p id="watch-status" role="status"></p>
+      <p id="error" role="alert"></p>
+      <button id="housing-retry" type="button" hidden>Try saving again</button>
     </section>
-    <section id="market" aria-labelledby="market-title">
-      <div class="market-heading">
+
+    <section id="market" class="panel" aria-labelledby="market-title" hidden>
+      <div class="heading">
         <h2 id="market-title">Asking prices</h2>
-        <div class="market-actions">
-          <label for="watch-select">Tracked area<select id="watch-select" disabled></select></label>
-          <button id="watch-pause" type="button" hidden>Pause tracking</button>
-          <button id="snapshot-refresh" type="button" hidden>Refresh</button>
+        <div class="actions">
+          <label id="watch-picker" for="watch-select"><span class="sr-only">Area to show</span><select id="watch-select" disabled></select></label>
+          <button id="snapshot-refresh" type="button" hidden>Check again</button>
+          <button id="watch-pause" type="button" hidden>Pause</button>
+          <button id="watch-remove" type="button" hidden>Remove</button>
         </div>
       </div>
-      <p id="snapshot-status" class="muted" role="status">Waiting for a housing scan.</p>
+      <p id="snapshot-status" class="muted" role="status"></p>
       <div id="market-content" hidden>
         <dl id="market-metrics" class="metrics"></dl>
-        <div class="chart-panel">
-          <div class="chart-heading">
-            <h3>Median asking price by scan</h3>
-            <label for="chart-range">Days
+        <div id="chart-panel" class="chart-panel">
+          <div class="heading">
+            <h3>Typical asking price over time</h3>
+            <label class="inline" for="chart-range">Show
               <select id="chart-range">
                 <option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option>
               </select>
@@ -62,41 +64,62 @@
           <div id="chart-dates" class="chart-dates muted" aria-hidden="true"></div>
           <p id="chart-note" class="muted"></p>
           <details>
-            <summary>Scan history and coverage</summary>
+            <summary>Every check so far</summary>
             <ol id="scan-history"></ol>
           </details>
         </div>
-        <div class="market-heading">
-          <h3>Recent listings</h3>
-          <label for="listing-filter">Filter listings<input id="listing-filter" type="search" placeholder="Title or listing ID"></label>
+        <div class="heading">
+          <h3 id="listings-title">Homes</h3>
+          <div class="actions">
+            <label for="listing-sort"><span class="sr-only">Order homes by</span>
+              <select id="listing-sort">
+                <option value="new">Newest first</option><option value="low">Lowest price</option><option value="high">Highest price</option>
+              </select>
+            </label>
+            <label for="listing-filter"><span class="sr-only">Search these homes</span><input id="listing-filter" type="search" placeholder="Search these homes"></label>
+          </div>
         </div>
         <p id="listing-summary" class="muted"></p>
         <ul id="market-listings"></ul>
+        <button id="listing-more" type="button" hidden>Show more homes</button>
       </div>
     </section>
-    <details open id="saved-book">
-      <summary>Saved homes and notes</summary>
-    <section id="housing-saved-list" aria-label="Saved homes">
-      <h2>Properties</h2>
-      <ul id="properties"></ul>
-      <h2>Area values</h2>
-      <ul id="areas"></ul>
-      <h2>Matches</h2>
-      <p id="matches" class="muted">No saved property matches yet.</p>
+
+    <section id="saved-book" class="panel" aria-labelledby="saved-title">
+      <div class="heading">
+        <h2 id="saved-title">Your saved homes</h2>
+        <p id="status" class="muted" role="status">Opening your saved homes…</p>
+      </div>
+      <div id="housing-saved-list"><ul id="properties"></ul></div>
+      <div id="area-values" hidden>
+        <h3>Your notes on areas</h3>
+        <ul id="areas"></ul>
+      </div>
+      <p id="matches" class="muted" hidden></p>
+      <div id="housing-recommendation" aria-live="polite" hidden>
+        <h3>Suggestion</h3>
+        <p id="recommendation-text"></p>
+      </div>
+      <details id="add-home">
+        <summary>Add a home yourself</summary>
+        <div class="form-row">
+          <label class="grow" for="housing-chat-input">Type it in a sentence
+            <input id="housing-chat-input" type="text" maxlength="400" autocomplete="off" placeholder="save property Oak Cottage in Riverside at 420000">
+          </label>
+          <button id="housing-chat-send" type="button">Add</button>
+        </div>
+      </details>
+      <p id="notice" class="muted" role="status"></p>
     </section>
-    <section id="housing-recommendation" aria-live="polite">
-      <h2>Recommendation</h2>
-      <p id="recommendation-text">No recommendation yet.</p>
-    </section>
-    <p id="notice" class="muted"></p>
-    <div class="chat">
-      <label for="housing-chat-input">Housing chat
-        <input id="housing-chat-input" type="text" maxlength="400" autocomplete="off" placeholder="Track Abu Dhabi daily">
+
+    <details id="collector-help" class="muted">
+      <summary>Advanced: use your own price list</summary>
+      <p>You do not need this for the UAE. It is for people who already have a listing feed and run the separate scanner from this plugin's README.</p>
+      <p><code>python3 -m tracker install-service --feed /path/to/listings.json</code></p>
+      <label for="snapshot-import">Or open a file the scanner made
+        <input id="snapshot-import" type="file" accept=".json,application/json">
       </label>
-      <button id="housing-chat-send" type="button">Send</button>
-    </div>
     </details>
-    <button id="housing-retry" type="button" hidden>Retry saving</button>
   </main>
 </body>
 </html>

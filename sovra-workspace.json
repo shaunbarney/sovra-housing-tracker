@@ -1,13 +1,13 @@
 {
   "api_version": 3,
   "title": "Track home prices",
-  "description": "Track daily asking prices for an area, see price changes for individual listings, and keep a saved-homes notebook.",
+  "description": "See what homes cost in an area such as Abu Dhabi, watch asking prices change, and keep the homes you like.",
   "entry": "workspace/index.html",
   "state_version": 1,
   "assets": {
-    "workspace/app.js": "c268cf9013108892c5ea7d9c4bc2e5ca51cdfff12bd980413838868a9563d40e",
-    "workspace/dashboard.js": "a22a87406b90818acfc50a37fb4fa84f878bfcc17e73bac5115376f459ab3abf",
-    "workspace/index.html": "217f733794e490464fcf9a66cb7884b5cd413155606548d23a6f07c9d2c9f0f1",
-    "workspace/styles.css": "0bdd9525720d795331d175628118edf4568f8ee3d7e88b9b09cbc9603a01ebcc"
+    "workspace/app.js": "6679aab31dd1fb5297fc3e7ded91bf44b302f871f56fdfa92de278aa0e8c769e",
+    "workspace/dashboard.js": "17915dec6280fd0033ba2ce3adbe9135884a1b28aa4668949744a40f530231be",
+    "workspace/index.html": "c48edf9cd5da99e767ed903a5525f26b60c8ac0e514d2c1e87f3dda95d508161",
+    "workspace/styles.css": "125322a0e5b97c0e4a026aea4321f8747df80a2335f4d76aba5b00cbca29787f"
   }
 }

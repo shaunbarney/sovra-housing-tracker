@@ -28,6 +28,8 @@ jobs:
         run: |
           python3 tools/update-workspace.py --check
           node --test
+          rustup target add wasm32-unknown-unknown
+          cargo test --locked --manifest-path prices/Cargo.toml
 
       - name: Get Sovra's plugin checker
         uses: actions/checkout@v4

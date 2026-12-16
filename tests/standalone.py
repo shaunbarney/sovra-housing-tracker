@@ -47,9 +47,10 @@ async def run(screenshot):
                 try:
                     page = await browser.new_page()
                     await page.goto(url)
+                    await page.locator("#add-home > summary").click()
                     await page.locator("#housing-chat-input").fill("Track Abu Dhabi daily")
                     await page.locator("#housing-chat-send").click()
-                    await expect(page.locator("#status")).to_have_text("Saved on this computer.")
+                    await expect(page.locator("#status")).to_have_text("Saved")
                     await expect(page.locator("#snapshot-status")).to_contain_text("Waiting for the first scan")
                     await page.close()
 
@@ -67,14 +68,14 @@ async def run(screenshot):
 
                     page = await browser.new_page()
                     await page.goto(url)
-                    await expect(page.locator("#snapshot-status")).to_contain_text("Complete source scan")
+                    await expect(page.locator("#snapshot-status")).to_contain_text("every home listed")
                     listing = page.locator("#market-listings > li")
                     await expect(listing).to_have_count(1)
                     await expect(listing).to_contain_text("850,000")
                     await listing.get_by_text("Price history").click()
                     await expect(listing.locator("ol li")).to_have_count(2)
                     await expect(listing).to_contain_text("900,000")
-                    await expect(page.locator("#market-metrics")).to_contain_text("Price changes in scan")
+                    await expect(page.locator("#market-metrics")).to_contain_text("Changed price")
                     if screenshot:
                         screenshot.parent.mkdir(parents=True, exist_ok=True)
                         await page.screenshot(path=str(screenshot), full_page=True)

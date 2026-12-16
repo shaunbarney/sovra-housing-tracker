@@ -1,6 +1,6 @@
 {
   "name": "sovra-housing-tracker",
-  "description": "Track daily asking prices for an area, see price changes for individual listings, and keep a saved-homes notebook.",
+  "description": "See what homes cost in an area such as Abu Dhabi, watch asking prices change, and keep the homes you like.",
   "homepage": "https://github.com/shaunbarney/sovra-housing-tracker",
   "repository": "https://github.com/shaunbarney/sovra-housing-tracker"
 }

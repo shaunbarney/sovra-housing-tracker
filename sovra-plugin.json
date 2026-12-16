@@ -1,0 +1,19 @@
+{
+  "description": "Look up today's asking prices for homes in an area of the UAE.",
+  "tools": [
+    {
+      "name": "check_prices",
+      "title": "Check home prices in an area",
+      "description": "Looks up homes listed today on Listint, a public UAE property site, for one area. Returns each home's title, asking price in AED (per year for rent), size and place. \"complete\" is false when there were more homes than it could read. An empty list means nothing is listed there now.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "area": { "type": "string", "description": "A city, district or island in the UAE, such as Abu Dhabi or Al Reem Island." },
+          "purpose": { "type": "string", "enum": ["buy", "rent"], "description": "\"buy\" for homes for sale, \"rent\" for yearly rentals." }
+        },
+        "required": ["area", "purpose"]
+      }
+    }
+  ],
+  "network": ["api.aqaryai.com"]
+}

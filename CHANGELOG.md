@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- **Check prices with one click.** Type an area or press Abu Dhabi and the page looks up today's asking prices itself. No scanner, feed file or terminal needed.
+- A new day's prices are checked when you open the page, with new homes and changed prices counted.
+- Save a home with the button beside it, and remove areas and saved homes.
+- A cleaner page that fits any window, text size and theme.
+- Ask about prices in an area in Sovra's chat.
 - Accept standard four-digit year timestamps in agency XML feeds.
 - Read keyless UAE agency XML feeds with stable references and a freshness check.
 - Run the daily scanner and local browser dashboard with free software and a keyless listing feed.

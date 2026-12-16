@@ -34,6 +34,8 @@ class Host:
         self.revision = 0
         self.writes = []
         self.snapshot = None
+        self.market = None
+        self.calls = []
 
     async def request(self, _source, message):
         request = json.loads(message)
@@ -43,6 +45,11 @@ class Host:
         action = request["action"]
         if action["type"] == "read_snapshot":
             return dict(reply, status="ok", value=self.snapshot)
+        if action["type"] == "call_tool":
+            self.calls.append(action)
+            if isinstance(self.market, str):
+                return dict(reply, status="error", message=self.market)
+            return dict(reply, status="ok", value=json.dumps(self.market))
         if action["type"] == "save_state":
             if action["expected_revision"] != self.revision:
                 return dict(reply, status="error", message="This workspace changed elsewhere.")
@@ -61,7 +68,7 @@ def bridge_and_policy(harness):
     return bridge, policy
 
 
-async def open_page(browser, host, bridge, policy):
+async def open_page(browser, host, bridge, policy, now=None):
     context = await browser.new_context(viewport={"width": 1280, "height": 820})
     context.set_default_timeout(8000)
     await context.expose_binding("__testHost", host.request)
@@ -93,6 +100,8 @@ async def open_page(browser, host, bridge, policy):
 
     await context.route("**/*", serve)
     page = await context.new_page()
+    if now is not None:
+        await page.clock.set_fixed_time(now)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     await page.goto(ORIGIN + manifest["entry"])
@@ -101,9 +110,122 @@ async def open_page(browser, host, bridge, policy):
 
 async def send(page, line):
     chat = page.locator("#housing-chat-input")
+    if not await chat.is_visible():
+        await page.locator("#add-home > summary").click()
     await chat.fill(line)
     await page.locator("#housing-chat-send").click()
-    await expect(page.locator("#status")).to_have_text("Saved on this computer.")
+    await expect(page.locator("#status")).to_have_text("Saved")
+
+
+def market(prices, complete=True):
+    return {"source": "Listint", "complete": complete, "listings": [
+        {"id": str(home), "title": f"Bright home {home} with a very long agency headline and park view",
+         "price": price, "beds": home % 4, "sqft": 900 + home, "kind": "Apartment",
+         "place": "Al Reem Island, Marina Square, Abu Dhabi"}
+        for home, price in prices.items()
+    ]}
+
+
+async def fits(page, where):
+    """Nothing may stick out sideways, and controls in a row share one height."""
+    sizes = await page.evaluate("""() => ({
+      page: document.documentElement.scrollWidth, view: innerWidth,
+      out: [...document.querySelectorAll("body *")].filter(item => {
+        const box = item.getBoundingClientRect();
+        return box.width > 1 && !item.closest(".sr-only") && (box.right > innerWidth + 1 || box.left < -1);
+      }).map(item => item.id || item.className || item.tagName),
+      row: [...document.querySelectorAll("#watch-area, #watch-purpose, #watch-add")]
+        .map(item => Math.round(item.getBoundingClientRect().height)),
+    })""")
+    assert sizes["page"] <= sizes["view"], (where, sizes)
+    assert not sizes["out"], (where, sizes)
+    if where[1] > 320:  # Buttons may wrap their words in the narrowest pane.
+        assert len(set(sizes["row"])) == 1, (where, sizes)
+
+
+async def one_click(browser, bridge, policy, screenshot):
+    """What a first-time person does: open the page, press one button, come back tomorrow."""
+    host = Host()
+    first = {home: 1_000_000 + home * 50_000 for home in range(1, 31)}
+    host.market = market(first)
+    context, page, errors, unexpected = await open_page(browser, host, bridge, policy)
+    try:
+        await page.clock.set_fixed_time(datetime(2026, 12, 15, 8, tzinfo=timezone.utc))
+        await expect(page.locator("#market")).to_be_hidden()
+        assert await page.evaluate("window.__sovraUnsaved()") is False
+        await page.get_by_role("button", name="Abu Dhabi", exact=True).click()
+        await expect(page.locator("#market-title")).to_have_text("Abu Dhabi · for sale")
+        assert host.calls[0]["name"] == "check_prices"
+        assert host.calls[0]["arguments"] == {"area": "Abu Dhabi", "purpose": "buy"}
+        await expect(page.locator("#market-metrics")).to_contain_text("1,775,000")
+        await expect(page.locator("#market-metrics")).to_contain_text("30")
+        await expect(page.locator("#chart-panel")).to_be_hidden()
+        await expect(page.locator("#snapshot-status")).to_contain_text("Checked today on Listint")
+        await expect(page.locator("#market-listings > li")).to_have_count(12)
+        await page.get_by_role("button", name="Show more homes").click()
+        await expect(page.locator("#market-listings > li")).to_have_count(24)
+        await page.locator("#listing-sort").select_option("low")
+        await expect(page.locator("#market-listings > li").first).to_contain_text("1,050,000")
+        await page.locator("#market-listings button").first.click()
+        await expect(page.locator("#properties")).to_contain_text("1,050,000")
+        await expect(page.locator("#market-listings button").first).to_have_text("Saved")
+        # Everything is saved at once, so leaving never needs a warning.
+        assert await page.evaluate("window.__sovraUnsaved()") is False
+
+        # Nothing listed there: say so, and do not follow an empty area.
+        host.market = market({})
+        await page.locator("#watch-area").fill("Atlantis")
+        await page.locator("#watch-add").click()
+        await expect(page.locator("#watch-status")).to_contain_text("lists no homes for sale in Atlantis")
+        assert len(host.value["daily_watches"]) == 1
+        host.market = "Listint could not be reached. Check the internet connection and try again."
+        await page.locator("#watch-add").click()
+        await expect(page.locator("#watch-status")).to_contain_text("Check the internet connection")
+        await expect(page.locator("#watch-area")).to_have_value("Atlantis")
+        await expect(page.locator("#market-title")).to_have_text("Abu Dhabi · for sale")
+        assert not errors, errors
+        assert not unexpected, unexpected
+    finally:
+        await context.close()
+
+    first.pop(2)
+    first[1] = 990_000
+    first[40] = 4_000_000
+    host.market = market(first)
+    calls = len(host.calls)
+    context, page, errors, unexpected = await open_page(browser, host, bridge, policy, datetime(2026, 12, 16, 8, tzinfo=timezone.utc))
+    try:
+        # A new day: opening the page is enough.
+        await expect(page.locator("#scan-history li")).to_have_count(2)
+        assert len(host.calls) == calls + 1
+        metrics = page.locator("#market-metrics div")
+        await expect(metrics.filter(has_text="New since")).to_contain_text("1")
+        await expect(metrics.filter(has_text="Changed price")).to_contain_text("1")
+        await expect(page.locator("#price-chart")).to_be_visible()
+        home = page.locator("#market-listings > li").first
+        await expect(home).to_contain_text("Down AED 60,000")
+        await expect(page.locator("#properties")).to_contain_text("1,050,000")
+        dark = {"--sovra-background": "#111216", "--sovra-foreground": "#f2f5fa", "--sovra-muted": "#24242c",
+                "--sovra-muted-foreground": "#a5a8b4", "--sovra-border": "#2b2c33", "--sovra-primary": "#7c3aed",
+                "--sovra-primary-foreground": "#ffffff", "--sovra-chart-one": "#7c3aed",
+                "--sovra-positive": "#4ade80", "--sovra-negative": "#f87171"}
+        for size in (16, 32):
+            await page.evaluate("theme => window.__sovraTheme(theme)", {
+                "font_size": size, "dark": True, "reduce_motion": True, "pixel_ratio": 17 / 12, "colors": dark})
+            assert abs(await page.evaluate("devicePixelRatio") - 17 / 12) < 0.001
+            for width, height in ((320, 480), (560, 420), (900, 700), (1400, 900), (3000, 1200)):
+                await page.set_viewport_size({"width": width, "height": height})
+                await fits(page, (size, width))
+                await page.screenshot(path=str(screenshot.with_name(f"one-click-{size}-{width}.png")), full_page=True)
+        await page.get_by_role("button", name="Remove", exact=True).click()
+        await page.get_by_role("button", name="Remove and forget its history?").click()
+        await expect(page.locator("#market")).to_be_hidden()
+        assert host.value["price_checks"] == {}
+        assert not errors, errors
+        assert not unexpected, unexpected
+    finally:
+        await context.close()
+    print("One click checks prices, a new day checks by itself, and every width fits.")
 
 
 async def run(log_dir, screenshot):
@@ -122,16 +244,15 @@ async def run(log_dir, screenshot):
             host = Host()
             context, page, errors, unexpected = await open_page(browser, host, bridge, policy)
             try:
-                await expect(page.locator("#status")).to_have_text("Ready.")
-                await expect(page.locator("#housing-chat-input")).to_be_visible()
+                await expect(page.locator("#status")).to_have_text("")
                 await send(page, "save property Oak Cottage in Riverside at 420000")
                 await expect(page.locator("#housing-property-oak-cottage")).to_contain_text("Oak Cottage")
                 await expect(page.locator("#housing-property-oak-cottage")).to_contain_text("Riverside")
-                await expect(page.locator("#housing-property-oak-cottage")).to_contain_text("420000")
+                await expect(page.locator("#housing-property-oak-cottage")).to_contain_text("420,000")
                 await send(page, "recommend")
                 recommendation = await page.locator("#housing-recommendation").inner_text()
                 assert "Oak Cottage" in recommendation, recommendation
-                assert "420000" in recommendation, recommendation
+                assert "420,000" in recommendation, recommendation
                 assert host.value["properties"][0]["name"] == "Oak Cottage"
                 assert host.value["recommendation"]["subject"] == "Oak Cottage"
                 record("run 1 chat saved Oak Cottage and recommended it")
@@ -144,16 +265,15 @@ async def run(log_dir, screenshot):
 
             context, page, errors, unexpected = await open_page(browser, host, bridge, policy)
             try:
-                await expect(page.locator("#status")).to_have_text("Ready.")
-                await expect(page.locator("#housing-chat-input")).to_be_visible()
+                await expect(page.locator("#status")).to_have_text("")
                 await expect(page.locator("#housing-chat-input")).to_have_value("")
                 await send(page, "track Abu Dhabi daily")
                 await expect(page.locator("#watch-select option")).to_have_text("Abu Dhabi · for sale")
-                await expect(page.locator("#snapshot-status")).to_contain_text("Waiting for the first scan")
+                await expect(page.locator("#snapshot-status")).to_contain_text("Not checked yet")
                 property_text = await page.locator("#housing-property-oak-cottage").inner_text()
                 recommendation = await page.locator("#housing-recommendation").inner_text()
                 assert "Oak Cottage" in property_text, property_text
-                assert "420000" in property_text, property_text
+                assert "420,000" in property_text, property_text
                 assert "Oak Cottage" in recommendation, recommendation
                 assert host.revision == 3
                 record("run 2 reloaded Oak Cottage without typing")
@@ -200,13 +320,14 @@ async def run(log_dir, screenshot):
                 assert refresh(db, feed, datetime(2026, 12, 15, 7, tzinfo=timezone.utc))
                 write_snapshot(db, log_dir / "housing-snapshot.json", companion_path)
             host.snapshot = json.loads(companion_path.read_text())
+            host.market = "Listint could not be reached."
             context, page, errors, unexpected = await open_page(browser, host, bridge, policy)
             try:
-                await expect(page.locator("#snapshot-status")).to_contain_text("Complete source scan")
+                await expect(page.locator("#snapshot-status")).to_contain_text("every home listed")
                 await expect(page.locator("#market-listings > li")).to_have_count(3)
                 await expect(page.locator("#market-metrics")).to_contain_text("1,530,000")
                 await expect(page.locator("#scan-history li")).to_have_count(4)
-                await expect(page.locator("#scan-history li").filter(has_text="Sample")).to_have_count(1)
+                await expect(page.locator("#scan-history li").filter(has_text="Part of the homes")).to_have_count(1)
                 item = page.locator("#market-listings > li").filter(has_text="Al Reem Island")
                 await item.get_by_text("Price history").click()
                 await expect(item.locator("ol li")).to_have_count(3)
@@ -215,22 +336,21 @@ async def run(log_dir, screenshot):
                 await page.locator("#listing-filter").fill("984001")
                 await expect(page.locator("#market-listings > li")).to_have_count(1)
                 await page.locator("#listing-filter").clear()
-                await page.locator("#saved-book summary").first.click()
                 await page.locator("#scan-history").locator("..").locator("summary").click()
                 await page.screenshot(path=str(screenshot), full_page=True)
 
                 await page.clock.set_fixed_time(datetime(2026, 12, 15, 20, 30, tzinfo=timezone.utc))
                 host.snapshot["updated_at"] = "2026-12-15T20:30:00+00:00"
-                await page.get_by_role("button", name="Refresh", exact=True).click()
-                await expect(page.locator("#snapshot-status")).not_to_contain_text("scheduled daily scan is missing")
+                await page.get_by_role("button", name="Check again", exact=True).click()
+                await expect(page.locator("#snapshot-status")).not_to_contain_text("daily scan is missing")
                 await page.clock.set_fixed_time(datetime(2026, 12, 15, 21, 5, tzinfo=timezone.utc))
                 host.snapshot["updated_at"] = "2026-12-15T21:05:00+00:00"
-                await page.get_by_role("button", name="Refresh", exact=True).click()
-                await expect(page.locator("#snapshot-status")).to_contain_text("A scheduled daily scan is missing.")
+                await page.get_by_role("button", name="Check again", exact=True).click()
+                await expect(page.locator("#snapshot-status")).to_contain_text("A daily scan is missing.")
                 await expect(page.locator("#snapshot-status")).not_to_contain_text("No recent update")
                 await expect(page.locator("#scan-history")).to_be_visible()
                 await page.clock.set_fixed_time(datetime(2026, 12, 15, 22, 5, tzinfo=timezone.utc))
-                await page.get_by_role("button", name="Refresh", exact=True).click()
+                await page.get_by_role("button", name="Check again", exact=True).click()
                 await expect(page.locator("#snapshot-status")).to_contain_text("No recent update from the scanner.")
 
                 await page.set_viewport_size({"width": 375, "height": 760})
@@ -242,13 +362,13 @@ async def run(log_dir, screenshot):
                     '--sovra-primary-foreground': '#16223a', '--sovra-chart-one': '#99c2fa' }
                 })""")
                 assert await page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
-                await page.get_by_role("button", name="Pause tracking").click()
-                await expect(page.get_by_role("button", name="Resume tracking")).to_be_visible()
-                await expect(page.locator("#snapshot-status")).to_contain_text("Tracking paused")
+                await page.get_by_role("button", name="Pause", exact=True).click()
+                await expect(page.get_by_role("button", name="Resume")).to_be_visible()
+                await expect(page.locator("#snapshot-status")).to_contain_text("Paused.")
                 assert host.value["daily_watches"][0]["active"] is False
                 host.revision += 1
                 host.value["area_values"] = [{"area": "Al Raha", "value": 750_000}]
-                await page.get_by_role("button", name="Resume tracking").click()
+                await page.get_by_role("button", name="Resume").click()
                 await expect(page.locator("#housing-retry")).to_be_visible()
                 await page.locator("#housing-retry").click()
                 await expect(page.locator("#housing-retry")).to_be_hidden()
@@ -257,14 +377,15 @@ async def run(log_dir, screenshot):
                 refreshed = copy.deepcopy(host.snapshot)
                 refreshed["watches"][0]["runs"][-1].update(status="failed", error="Provider unavailable.")
                 host.snapshot = refreshed
-                await page.get_by_role("button", name="Refresh", exact=True).click()
+                await page.get_by_role("button", name="Check again", exact=True).click()
                 await expect(page.locator("#snapshot-status")).to_contain_text("Provider unavailable.")
                 await expect(page.locator("#market-listings > li")).to_have_count(3)
                 await page.locator("#collector-help summary").click()
                 await page.locator("#snapshot-import").set_input_files(log_dir / "housing-snapshot.json")
-                await expect(page.locator("#snapshot-status")).to_contain_text("Opened from a saved snapshot.")
+                await expect(page.locator("#snapshot-status")).to_contain_text("Opened from a file.")
                 assert not errors, errors
                 assert not unexpected, unexpected
+                await one_click(browser, bridge, policy, screenshot)
                 print("Fixture scans while closed, price history, filtering, pause and 375 px dark layout verified.")
             finally:
                 await context.close()
