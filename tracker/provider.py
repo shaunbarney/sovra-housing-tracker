@@ -9,9 +9,11 @@ from pathlib import Path
 from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+from xml.etree import ElementTree
 
 UAE_TIME = timezone(timedelta(hours=4), "GST")
 MAX_BODY = 8 * 1024 * 1024
+MAX_XML_BODY = 16 * 1024 * 1024
 PURPOSES = ("buy", "rent")
 
 
@@ -51,27 +53,31 @@ def feed_location(location):
 
 
 class ListingFeed:
-    def __init__(self, location, now):
+    def __init__(self, location, now, xml_source=None):
         self.location = location
         self.now = now
+        self.xml_source = xml_source
 
-    def read(self):
+    def read(self, limit):
         if self.location.startswith("https://"):
-            request = Request(self.location, headers={"Accept": "application/json"})
+            request = Request(self.location, headers={"Accept": "application/xml" if self.xml_source else "application/json"})
             with build_opener(NoRedirect()).open(request, timeout=20) as stream:
-                return stream.read(MAX_BODY + 1)
+                return stream.read(limit + 1)
         path = Path(self.location)
         if not path.is_file():
             raise FeedError("Waiting for the listing feed file.")
         with path.open("rb") as stream:
-            return stream.read(MAX_BODY + 1)
+            return stream.read(limit + 1)
 
     @cached_property
     def contents(self):
         try:
-            raw = self.read()
-            if len(raw) > MAX_BODY:
-                return FeedError("The listing feed exceeds the 8 MiB limit.")
+            limit = MAX_XML_BODY if self.xml_source else MAX_BODY
+            raw = self.read(limit)
+            if len(raw) > limit:
+                return FeedError(f"The listing feed exceeds the {limit // (1024 * 1024)} MiB limit.")
+            if self.xml_source:
+                return parse_agency_xml(raw, self.now, self.xml_source)
             return parse_feed(json.loads(raw), self.now)
         except FeedError as error:
             return error
@@ -161,3 +167,52 @@ def parse_feed(value, now):
     except (KeyError, TypeError, ValueError):
         raise FeedError("The listing feed contains invalid coverage or listing records.") from None
     return FeedSnapshot(source, observed, coverage, listings)
+
+
+def parse_agency_xml(raw, now, source):
+    """Normalize the agency syndication format and then use the regular feed validator."""
+    from .store import area_name
+
+    try:
+        document = raw.decode("utf-8-sig")
+        if re.search(r"<!\s*(?:DOCTYPE|ENTITY)", document, re.IGNORECASE):
+            raise ValueError
+        root = ElementTree.fromstring(document)
+        if root.tag != "list":
+            raise ValueError
+        observed = datetime.strptime(root.attrib["last_update"], "%y-%m-%d %H:%M:%S").replace(tzinfo=UAE_TIME)
+        if int(root.attrib["listing_count"]) != len(root):
+            raise ValueError
+    except (UnicodeError, ElementTree.ParseError, ValueError, KeyError):
+        raise FeedError("The agency feed needs valid XML, a Gulf-time update date and a matching listing count.") from None
+
+    coverage = {}
+    listings = []
+    for row in root:
+        purpose = {"RS": "buy", "RR": "rent"}.get((row.findtext("offering_type") or "").strip())
+        if not purpose or (row.findtext("sold_rented_offer") or "").strip().lower() in {"yes", "true", "1"}:
+            continue
+        price = row.findtext("price" if purpose == "buy" else "price/yearly")
+        if not price or not re.fullmatch(r"[0-9]{1,13}", price.strip()) or int(price) == 0:
+            continue
+        areas = [text for tag in ("city", "community", "sub_community")
+                 if (text := (row.findtext(tag) or "").strip())]
+        if not areas:
+            continue
+        try:
+            for area in areas:
+                normalized = area_name(area)
+                coverage[(normalized.lower(), purpose)] = {
+                    "area": normalized, "purpose": purpose, "complete": False,
+                }
+        except ValueError:
+            raise FeedError("The agency feed contains an invalid area name.") from None
+        listings.append({
+            "id": (row.findtext("reference_number") or "").strip(),
+            "title": (row.findtext("title_en") or row.findtext("property_name") or "").strip(),
+            "price_aed": int(price), "purpose": purpose, "areas": areas, "rent_period": "year",
+        })
+    return parse_feed({
+        "format": "sovra-listing-feed/v1", "source": source, "observed_at": observed.isoformat(),
+        "coverage": list(coverage.values()), "listings": listings,
+    }, now)

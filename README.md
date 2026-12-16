@@ -67,6 +67,17 @@ A live, free Abu Dhabi feed with individual listing IDs is still needed.
 EstateIQ publishes daily aggregate prices and yields by district.
 [EstateIQ open data](https://estateiq.ae/data)
 
+### UAE agency XML
+
+For an agency syndication feed with a Gulf-time update stamp and listing count,
+pass `--xml-source` with a stable ID of your choice. Use the same ID on future
+runs to keep the price history connected. The reader uses residential sale
+prices and annual rents and shows one agency's inventory as a sample.
+
+```sh
+python3 -m tracker run --feed /path/to/listings.xml --xml-source example-agency
+```
+
 ## Read the dashboard
 
 - See median asking prices in AED and the dates and coverage of individual scans.

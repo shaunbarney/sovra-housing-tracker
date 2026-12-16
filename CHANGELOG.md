@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Read keyless UAE agency XML feeds with stable references and a freshness check.
 - Run the daily scanner and local browser dashboard with free software and a keyless listing feed.
 - Count asking-price changes in every watched area that sees them while keeping one listing history.
 - Preserve scan trends and recent listing price changes in large dashboard snapshots.

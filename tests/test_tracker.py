@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from tracker.__main__ import refresh
 from tracker.companion import PLUGIN_ID, compact, plugin_enabled, sync_watches
-from tracker.provider import FeedError, Listing, ListingFeed, Scan, feed_location, parse_feed
+from tracker.provider import FeedError, Listing, ListingFeed, Scan, feed_location, parse_agency_xml, parse_feed
 from tracker.service import SERVICE, install
 from tracker.store import open_store, scanner_lock, snapshot, track
 
@@ -200,6 +200,24 @@ def feed_fixture(day=12, price=900_000):
 
 
 class ProviderTest(unittest.TestCase):
+    def test_agency_xml_tracks_stable_ids_and_annual_rent(self):
+        raw = b"""<list last_update="26-12-12 07:00:00" listing_count="2">
+          <property><offering_type>RS</offering_type><reference_number>AB-1</reference_number>
+            <city>Abu Dhabi</city><community>Al Reem Island</community>
+            <title_en>Apartment</title_en><price>850000</price></property>
+          <property><offering_type>RR</offering_type><reference_number>AB-2</reference_number>
+            <city>Abu Dhabi</city><title_en>Villa</title_en>
+            <price><monthly>9000</monthly><yearly>100000</yearly></price></property>
+        </list>"""
+        feed = parse_agency_xml(raw, at(12), "test-agency")
+        self.assertEqual(feed.scan("Abu Dhabi", "rent").listings[0].price, 100000)
+        self.assertEqual(feed.scan("Al Reem Island", "buy").listings[0].external_id, "AB-1")
+        self.assertFalse(feed.scan("Abu Dhabi", "buy").complete)
+        with self.assertRaisesRegex(FeedError, "today"):
+            parse_agency_xml(raw, at(13), "test-agency")
+        with self.assertRaisesRegex(FeedError, "valid XML"):
+            parse_agency_xml(b'<!DOCTYPE list>\n' + raw, at(12), "test-agency")
+
     def test_one_file_read_covers_multiple_areas_and_preserves_empty_scope(self):
         import json
 

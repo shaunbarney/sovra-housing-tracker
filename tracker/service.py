@@ -20,11 +20,13 @@ def quoted(value):
     return '"' + text.replace("$", "$$") + '"'
 
 
-def unit(root, python, data, sovra_data, plugin_id, feed):
+def unit(root, python, data, sovra_data, plugin_id, feed, xml_source=None):
     args = [python, "-m", "tracker", "--data", data]
     if sovra_data is not None:
         args.extend(["--with-sovra", "--sovra-data", sovra_data, "--plugin-id", plugin_id])
     args.extend(["run", "--feed", feed])
+    if xml_source:
+        args.extend(["--xml-source", xml_source])
     return "\n".join([
         "[Unit]",
         "Description=Sovra housing listing scanner",
@@ -42,7 +44,7 @@ def unit(root, python, data, sovra_data, plugin_id, feed):
     ])
 
 
-def install(data, sovra_data, plugin_id, feed):
+def install(data, sovra_data, plugin_id, feed, xml_source=None):
     if not sys.platform.startswith("linux"):
         raise ValueError("Install-service requires Linux with a systemd user session.")
     if sovra_data is not None and not (sovra_data / "plugins").is_dir():
@@ -50,7 +52,7 @@ def install(data, sovra_data, plugin_id, feed):
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     service_path = config / "systemd/user" / SERVICE
     root = Path(__file__).resolve().parent.parent
-    contents = unit(root, Path(sys.executable), data, sovra_data, plugin_id, feed)
+    contents = unit(root, Path(sys.executable), data, sovra_data, plugin_id, feed, xml_source)
     if service_path.is_symlink() or (service_path.exists() and not service_path.is_file()):
         raise ValueError("The scanner unit must be a regular file.")
     if service_path.exists() and service_path.read_text() != contents:

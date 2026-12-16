@@ -68,7 +68,8 @@ def arguments():
     scan_loop = commands.add_parser("run")
     service = commands.add_parser("install-service", help="Set up the Linux background scanner.")
     for scan in (scan_once, scan_loop, service):
-        scan.add_argument("--feed", required=True, help="Local JSON file or public HTTPS listing feed.")
+        scan.add_argument("--feed", required=True, help="Local file or public HTTPS listing feed.")
+        scan.add_argument("--xml-source", help="Stable source ID for a UAE agency XML feed.")
     dashboard = commands.add_parser("serve", help="Open the local browser dashboard.")
     dashboard.add_argument("--port", type=int, default=8765)
     commands.add_parser("export")
@@ -83,7 +84,7 @@ def main():
         sovra_data = (opts.sovra_data or app_data()).expanduser().resolve() if opts.with_sovra else None
         if sovra_data is not None:
             paths(sovra_data, opts.plugin_id)
-        install(folder, sovra_data, opts.plugin_id, feed_location(opts.feed))
+        install(folder, sovra_data, opts.plugin_id, feed_location(opts.feed), opts.xml_source)
         return 0
     folder.mkdir(parents=True, exist_ok=True)
     destination = folder / "housing-snapshot.json"
@@ -136,7 +137,7 @@ def main():
                     continue
                 disabled_reported = False
                 now = datetime.now(timezone.utc)
-                success = refresh(db, ListingFeed(location, now), now, lambda line: print(line, flush=True))
+                success = refresh(db, ListingFeed(location, now, opts.xml_source), now, lambda line: print(line, flush=True))
                 write_snapshot(db, destination, companion)
                 if opts.command == "scan":
                     return 0 if success else 1
