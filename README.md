@@ -1,98 +1,99 @@
-# Housing tracker for Sovra
+# Housing tracker
 
 Follow asking prices in an area, such as Abu Dhabi. The daily scanner keeps one
-record per Bayut listing ID and records price changes observed between scans. Open the
-sandbox dashboard in Sovra to see trends, scan coverage and individual price
-history. You can also use the saved-homes notebook independently.
+record per source listing ID and records price changes observed between scans.
+The MIT-licensed tracker runs with Python 3.11 or newer, SQLite, and a browser
+such as Firefox or Chromium. The dashboard also works as a Sovra workspace.
 
-## Start tracking
+## Start tracking with free software
 
-1. In Sovra, open **Plugins → Add from GitHub** and enter
-   `https://github.com/shaunbarney/sovra-housing-tracker`. Review the package,
-   turn it on, and choose **Open workspace**. You can reopen it from **Skills**.
-   To try a local checkout, choose **Add from folder** and select this checkout.
-2. In **Track an area**, enter **Abu Dhabi**, choose **For sale** or **Annual
-   rent**, and click **Track daily**. You can also type `Track Abu Dhabi daily`
-   or `Track Abu Dhabi for rent daily` in the page's housing chat.
-3. Connect the daily scanner once on the computer that runs Sovra. Use
-   **Asking prices** to see each area's last scan and **Pause tracking** to stop
-   future scans for that area. Past scans and observed prices stay available.
+From a checkout of this repository, start the local browser dashboard.
 
-## Connect the daily scanner
-
-The companion needs Python 3.11 or newer and a key for the
-[UAEPropertyAPI listing service on RapidAPI](https://uaepropertyapi.com/documentation/uae-real-estate-api#search-properties).
-It uses the Bayut source with the provider's area lookup. Verify the plan's
-request quota before increasing coverage. The collector uses up to 10 search
-pages and 6 earlier listing checks per watch on a successful daily scan by
-default. Retries can use additional requests. If the provider limits requests,
-the scanner waits for its retry window before requesting any other area or
-listing.
-
-Run the following inside a permanent local checkout. On Linux with systemd
-user credential encryption, this asks for your key in the terminal, starts the
-scanner and enables it at sign-in.
-
-```sh
-python3 -m tracker install-service
+```
+python3 -m tracker serve
 ```
 
-It stores the key as an encrypted systemd credential, under `~/.sovra-housing`
-by default. Check progress with
-`journalctl --user -u sovra-housing.service -n 30`. When replacing an expired
-key, run `python3 -m tracker install-service --replace-key` with the same scanner
-settings to save the new key and restart. Your listing history stays in place.
-Stop the scanner and turn off
-automatic startup with `systemctl --user disable --now sovra-housing.service`.
-The computer and user service need to be running for scans to happen. Turning off the plugin in Sovra stops future scans from a connected companion. After a
-period offline, it scans the current Abu Dhabi calendar day when it next runs.
+Open http://127.0.0.1:8765, enter **Abu Dhabi**, choose **For sale** or
+**Annual rent**, and click **Track daily**. You can also type
+**Track Abu Dhabi daily** in the housing chat.
 
-For a foreground run on Linux, macOS or Windows, set
-`SOVRA_HOUSING_API_KEY` in that terminal's environment and run
-`python3 -m tracker --with-sovra run`. The scanner stays on until you stop the
-process. Use `scan` instead of `run` to check everything due once. You can set
-`--max-pages` and `--recheck-limit` on these commands or when installing the
-service. Every request goes to the listing provider and sends the relevant
-area and filters, or the ID of an earlier listing being checked.
+Connect a local JSON file or public HTTPS listing feed.
 
-Automatic dashboard refresh needs a Sovra build with the companion snapshot
-bridge. In earlier builds, choose **Connect the daily scanner → Or open a saved
-housing snapshot** and pick `~/.sovra-housing/housing-snapshot.json`. For a
-local-folder install, pass
-`--plugin-id io.github.local.<folder-name>` before `install-service`, `run`
-or `scan`. Use the folder's lowercase plugin name. Pass
-`--sovra-data /path/to/app-data` before the command when using a custom data
-directory.
+```
+python3 -m tracker run --feed /path/to/listings.json
+```
+
+Use **scan** in place of **run** to scan once. For a Linux systemd user session,
+use **install-service** with the same feed to enable scanning at sign-in.
+Stop automatic startup with **systemctl --user disable --now sovra-housing.service**.
+The scanner works with the dashboard closed. After downtime it checks the
+current Abu Dhabi calendar day when it next runs.
+
+## Listing feed format
+
+Use a feed your listing source makes available for this purpose. Publish local
+updates by replacing the whole file. Set **observed_at** to the actual price
+observation time. The scanner checks for data from the current Abu Dhabi
+calendar day. The example below shows the format with sample data.
+
+```json
+{
+  "format": "sovra-listing-feed/v1",
+  "source": "example-agency",
+  "observed_at": "2026-12-15T21:15:00Z",
+  "coverage": [
+    {"area": "Abu Dhabi", "purpose": "buy", "complete": false},
+    {"area": "Al Reem Island", "purpose": "buy", "complete": true}
+  ],
+  "listings": [
+    {
+      "id": "AB-123",
+      "title": "Two-bedroom apartment",
+      "purpose": "buy",
+      "price_aed": 850000,
+      "areas": ["Abu Dhabi", "Al Reem Island"]
+    }
+  ]
+}
+```
+
+- Keep the source and listing IDs stable across updates.
+- Declare each area and listing type the feed covers, including scopes with zero results.
+- Use **rent** for annual rentals and include **"rent_period": "year"** on those records.
+- Set **complete** to false for a sample.
+- The feed accepts up to 8 MiB of UTF-8 JSON. A public URL must serve the feed directly over HTTPS.
+
+A live, free Abu Dhabi feed with individual listing IDs is still needed.
+EstateIQ publishes daily aggregate prices and yields by district.
+[EstateIQ open data](https://estateiq.ae/data)
 
 ## Read the dashboard
 
-- The line shows the median asking price in AED for each day with prices.
-  Sale and annual rent have separate watches. Different homes can appear
-  on different days. Use **Scan history and coverage** for the exact values.
-- A hollow point marks a capped or incomplete scan. During sampled scans the
-  collector also revisits previously seen listings by ID, within the configured
-  request budget. Those checks update individual histories outside the daily
-  search median.
+- See median asking prices in AED and the dates and coverage of individual scans.
+- A hollow point marks a sample. Sale and annual rent have separate watches.
 - **Recent listings** shows unique listings and their last observed prices.
-  Expand **Price history** to see observed changes. Distinct ads with different
-  IDs are kept separately because they can refer to different units. A listing
-  can drop out of the results and still remain in your history.
-- Each area counts changes relative to its own last observed price. Overlapping
-  areas can both show the change and share one listing and price history.
-- The local SQLite database keeps the scan and price history. The dashboard
-  shares its preview space across areas, scan trends and individual price
-  changes. Failed scans are labelled and preserve the prior
-  price observations. The dashboard flags missing scans after 1 a.m. Abu Dhabi
-  time, and flags stale scanner updates separately. Empty results have no
-  median.
-- The notebook still supports `save property Oak Cottage in Riverside at 420000`,
-  `save area Riverside value 450000`, `find in Riverside under 500000`, and
-  `recommend`.
+  Expand **Price history** to see changes. Overlapping areas share one listing
+  and one price history.
+- Missing or failed scans leave previous observations available. Pause a watch
+  from the dashboard to stop future scans.
+- Data lives under **~/.sovra-housing** by default. The database keeps the full
+  history and the dashboard shows a preview.
+- Under **Saved homes and notes**, use the housing chat to save a property or an
+  area value, find matches and ask for a recommendation. For example, type
+  **save property Oak Cottage in Riverside at 420000**.
 
-You can manage watches without Sovra using
-`python3 -m tracker track Abu Dhabi --purpose rent` or
-`python3 -m tracker pause Abu Dhabi --purpose rent`. Watches created in Sovra
-are managed from the workspace when running with `--with-sovra`.
+## Optional Sovra workspace
+
+The standalone route above uses free software. SovraHarness is separately
+licensed under its source-available license.
+
+In Sovra, use **Plugins → Add from folder** and select this checkout. Review the
+package, turn it on and choose **Open workspace**. To sync the watch settings,
+pass **--with-sovra** before the scanner command. For a local-folder install,
+pass **--plugin-id io.github.local.<folder-name>** before the scanner command as
+well, using the plugin's ID. Automatic refresh uses the companion snapshot
+bridge. **Connect the daily scanner** also offers to open a saved snapshot.
+[License for SovraHarness](https://github.com/Sovra-AI/SovraHarness/blob/main/LICENSE)
 
 ## Local checks
 
@@ -102,21 +103,11 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 node --test
 ```
 
-Run the browser journey with Python Playwright, Chrome and a Sovra checkout
-that includes the bridge:
+With Python Playwright and its Chromium browser installed, run the standalone
+browser test and save a preview.
 
 ```sh
-SOVRA_HARNESS=/path/to/SovraHarness python3 tests/page.py \
-  --log-dir /tmp/housing-check --screenshot /tmp/housing-check/dashboard.png
+python3 tests/standalone.py --screenshot /tmp/housing-check/dashboard.png
 ```
 
-Use Sovra's repository checker to validate the complete package. From a
-SovraHarness checkout:
-
-```sh
-cargo run -p sovra-skills --example check_repository -- \
-  /path/to/sovra-housing-tracker shaunbarney/sovra-housing-tracker
-```
-
-Run `python3 tools/update-workspace.py` after changing workspace files to
-refresh their checksums. The source is available under the [MIT License](LICENSE).
+The tracker source is available under the [MIT License](LICENSE).

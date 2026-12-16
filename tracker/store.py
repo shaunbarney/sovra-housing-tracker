@@ -44,14 +44,6 @@ CREATE TABLE IF NOT EXISTS prices (
     price INTEGER NOT NULL CHECK (price > 0),
     FOREIGN KEY (source, external_id, purpose) REFERENCES listings
 );
-CREATE TABLE IF NOT EXISTS detail_checks (
-    source TEXT NOT NULL,
-    external_id TEXT NOT NULL,
-    purpose TEXT NOT NULL,
-    day TEXT NOT NULL,
-    PRIMARY KEY (source, external_id, purpose),
-    FOREIGN KEY (source, external_id, purpose) REFERENCES listings
-);
 CREATE INDEX IF NOT EXISTS price_history ON prices (source, external_id, purpose, id);
 CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY,
@@ -128,28 +120,7 @@ def is_due(db, watch_id, day):
     ).fetchone() is not None
 
 
-def due_details(db, watch, scan, day, limit):
-    """Rotate earlier listings back into a sampled search without treating misses as removals."""
-    observed = {listing.external_id for listing in scan.listings}
-    candidates = db.execute(
-        """SELECT s.external_id FROM sightings s
-        JOIN listings l USING (source, external_id, purpose)
-        LEFT JOIN detail_checks d USING (source, external_id, purpose)
-        WHERE s.watch_id = ? AND s.source = ? AND (d.day IS NULL OR d.day < ?)
-        AND date(l.last_seen, '+4 hours') < ?
-        ORDER BY coalesce(d.day, ''), l.last_seen, s.external_id""",
-        (watch["id"], scan.source, day, day),
-    )
-    result = []
-    for row in candidates:
-        if row["external_id"] not in observed:
-            result.append(row["external_id"])
-            if len(result) == limit:
-                break
-    return result
-
-
-def record(db, watch, day, seen, scan, checked=(), detail_error=None):
+def record(db, watch, day, seen, scan):
     """Commit a scan once, including all observations and its market statistics."""
     with db:
         db.execute("BEGIN IMMEDIATE")
@@ -157,14 +128,7 @@ def record(db, watch, day, seen, scan, checked=(), detail_error=None):
             return False
         new_count = 0
         change_count = 0
-        for external_id, _listing in checked:
-            db.execute(
-                """INSERT INTO detail_checks VALUES (?, ?, ?, ?)
-                ON CONFLICT (source, external_id, purpose) DO UPDATE SET day = excluded.day""",
-                (scan.source, external_id, watch["purpose"], day),
-            )
-        reobserved = [listing for _, listing in checked if listing is not None]
-        for listing in (*scan.listings, *reobserved):
+        for listing in scan.listings:
             key = (scan.source, listing.external_id, watch["purpose"])
             previous = db.execute(
                 "SELECT price, last_seen FROM listings WHERE (source, external_id, purpose) = (?, ?, ?)",
@@ -208,11 +172,10 @@ def record(db, watch, day, seen, scan, checked=(), detail_error=None):
         prices = [listing.price for listing in scan.listings]
         db.execute(
             """INSERT INTO runs (watch_id, day, seen, status, total, observed,
-                                 median_price, new_count, change_count, detail_count, detail_error)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                 median_price, new_count, change_count)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (watch["id"], day, seen, "complete" if scan.complete else "sample",
-             scan.total, len(prices), median(prices) if prices else None, new_count, change_count,
-             len(checked), detail_error),
+             scan.total, len(prices), median(prices) if prices else None, new_count, change_count),
         )
     return True
 

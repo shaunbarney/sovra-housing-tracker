@@ -30,8 +30,8 @@
       <p id="watch-status" class="muted" role="status"></p>
       <details id="collector-help">
         <summary>Connect the daily scanner</summary>
-        <p>The housing tracker companion scans while this page is closed. Set it up from the plugin repository with your UAE listings key.</p>
-        <p>On Linux, run <code>python3 -m tracker install-service</code> to start it at sign-in.</p>
+        <p>The scanner reads a listing feed while this page is closed. Use a feed that supplies stable listing IDs and daily prices.</p>
+        <p>On Linux, use <code>python3 -m tracker install-service --feed /path/to/listings.json</code> to start it at sign-in.</p>
         <label for="snapshot-import">Or open a saved housing snapshot
           <input id="snapshot-import" type="file" accept=".json,application/json">
         </label>

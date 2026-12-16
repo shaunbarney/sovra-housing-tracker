@@ -6,6 +6,7 @@ import os
 import re
 import stat
 import sys
+import tempfile
 from pathlib import Path
 
 from .store import area_name
@@ -119,3 +120,19 @@ def compact(snapshot):
         if len(payload) <= MAX_BYTES:
             return payload
     raise ValueError("There are too many watches for the Sovra snapshot.")
+
+
+def atomic_write(destination, payload):
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", dir=destination.parent, delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        temporary.replace(destination)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)

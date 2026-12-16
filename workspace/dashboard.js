@@ -195,7 +195,7 @@
       const element = make("li");
       const header = make("div", undefined, "listing-heading");
       header.append(make("strong", listing.title), make("strong", money.format(listing.price)));
-      element.append(header, make("p", "Bayut " + listing.external_id + " · Last seen " +
+      element.append(header, make("p", (listing.source === "bayut" ? "Bayut" : (listing.source || "Listing")) + " " + listing.external_id + " · Last seen " +
         formatDate(listing.last_seen), "muted"));
       const prices = Array.isArray(listing.prices) ? listing.prices.filter((price) =>
         price && Number.isSafeInteger(price.price)) : [];
@@ -366,6 +366,10 @@
     event.target.value = "";
     render();
   });
+  if (!window.sovra?.standalone) {
+    const help = byId("collector-help").querySelector("code");
+    help.textContent = help.textContent.replace("-m tracker ", "-m tracker --with-sovra ");
+  }
   if (typeof window.sovra?.readSnapshot === "function") {
     byId("snapshot-refresh").hidden = false;
     byId("snapshot-refresh").addEventListener("click", () => {

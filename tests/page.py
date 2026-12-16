@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Open the shipped Homes page twice in headless Chrome.
+"""Open the shipped Homes page twice in headless Chromium.
 
 The host stores workspace JSON and serves snapshots produced by the collector.
 Requests are intercepted. Nothing is loaded from a listing site.
@@ -117,7 +117,7 @@ async def run(log_dir, screenshot):
         print(text, flush=True)
 
     async with async_playwright() as playwright:
-        browser = await playwright.chromium.launch(channel="chrome", headless=True)
+        browser = await playwright.chromium.launch(headless=True)
         try:
             host = Host()
             context, page, errors, unexpected = await open_page(browser, host, bridge, policy)

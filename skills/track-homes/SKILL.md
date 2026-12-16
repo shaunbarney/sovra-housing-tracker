@@ -14,7 +14,7 @@ choose sale or annual rental listings, then click **Track daily**. The page's
 housing chat also accepts `Track Abu Dhabi daily` and
 `Track Abu Dhabi for rent daily`.
 
-The daily scanner companion needs a configured listing source key. Use
+The daily scanner needs a configured daily listing feed with stable listing IDs. Use
 **Connect the daily scanner** for setup instructions. Confirm that the
 dashboard shows a completed scan before saying live tracking is active. If
 the scanner is unavailable, the request stays saved and the page reports

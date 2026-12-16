@@ -1,16 +1,13 @@
 from datetime import datetime, timezone
-from email.message import Message
 import os
 from pathlib import Path
-import subprocess
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
-from urllib.error import HTTPError
+from unittest.mock import patch
 
 from tracker.__main__ import refresh
 from tracker.companion import PLUGIN_ID, compact, plugin_enabled, sync_watches
-from tracker.provider import Bayut, FeedError, Listing, ListingUnavailable, Scan, retry_delay
+from tracker.provider import FeedError, Listing, ListingFeed, Scan, feed_location, parse_feed
 from tracker.service import SERVICE, install
 from tracker.store import open_store, scanner_lock, snapshot, track
 
@@ -18,8 +15,6 @@ from tracker.store import open_store, scanner_lock, snapshot, track
 class FixtureFeed:
     def __init__(self):
         self.calls = []
-        self.detail_calls = []
-        self.detail_result = ListingUnavailable("Not available.")
         self.result = Scan("bayut", (Listing("123", "Marina apartment", 900_000),), 1, True)
 
     def scan(self, area, purpose):
@@ -27,12 +22,6 @@ class FixtureFeed:
         if isinstance(self.result, FeedError):
             raise self.result
         return self.result
-
-    def details(self, external_id, purpose):
-        self.detail_calls.append((external_id, purpose))
-        if isinstance(self.detail_result, FeedError):
-            raise self.detail_result
-        return self.detail_result
 
 
 def at(day, hour=4):
@@ -46,8 +35,8 @@ class TrackingTest(unittest.TestCase):
         self.db = self.enterContext(open_store(self.folder / "housing.sqlite3"))
         self.feed = FixtureFeed()
 
-    def refresh(self, now, detail_limit=0):
-        return refresh(self.db, self.feed, now, lambda _: None, detail_limit)
+    def refresh(self, now):
+        return refresh(self.db, self.feed, now, lambda _: None)
 
     def test_one_observation_per_gulf_day_and_price_events_only_on_changes(self):
         first = track(self.db, "Abu Dhabi", "buy")
@@ -102,24 +91,6 @@ class TrackingTest(unittest.TestCase):
         self.assertEqual(watch["listing_count"], 2)
         self.assertEqual([x["status"] for x in watch["runs"]], ["complete", "sample"])
         self.assertEqual(watch["runs"][-1]["median_price"], 2_000_000)
-
-    def test_earlier_listings_rechecked_without_distorting_the_sample_median(self):
-        track(self.db, "Abu Dhabi", "buy")
-        self.refresh(at(12))
-        self.feed.result = Scan("bayut", (Listing("456", "Island villa", 2_000_000),), 800, False)
-        self.feed.detail_result = Listing("123", "Marina apartment", 850_000)
-        self.refresh(at(13), detail_limit=1)
-        self.refresh(at(13), detail_limit=1)
-        watch = snapshot(self.db)["watches"][0]
-        self.assertEqual(self.feed.detail_calls, [("123", "buy")])
-        self.assertEqual(watch["runs"][-1]["detail_count"], 1)
-        self.assertEqual(watch["runs"][-1]["median_price"], 2_000_000)
-        apartment = next(listing for listing in watch["listings"] if listing["external_id"] == "123")
-        self.assertEqual([p["price"] for p in apartment["prices"]], [900_000, 850_000])
-        self.feed.detail_result = ListingUnavailable("Unavailable")
-        self.refresh(at(14), detail_limit=1)
-        watch = snapshot(self.db)["watches"][0]
-        self.assertEqual(watch["listing_count"], 2)
 
     def test_companion_runs_only_for_the_enabled_package(self):
         from json import dumps
@@ -212,109 +183,75 @@ class TrackingTest(unittest.TestCase):
         self.assertEqual(len(view["watches"][0]["listings"][0]["prices"]), 30)
 
 
-class FixtureBayut(Bayut):
-    def __init__(self, pages, max_pages=10):
-        self.pages = pages
-        self.max_pages = max_pages
-
-    def page(self, area, purpose, number):
-        return {"success": True, "platform": "other", "data": self.pages[number - 1]}
-
-
-def source_page(number, pages, count, prices):
-    return {"page": number, "totalPages": pages, "total": count, "properties": [
-        {"externalID": identity, "title": "Abu Dhabi home", "price": price, "rentFrequency": "yearly"}
-        for identity, price in prices
-    ]}
+def feed_fixture(day=12, price=900_000):
+    return {
+        "format": "sovra-listing-feed/v1", "source": "sample-listings",
+        "observed_at": at(day, 3).isoformat(),
+        "coverage": [
+            {"area": "Abu Dhabi", "purpose": "buy", "complete": False},
+            {"area": "Al Reem Island", "purpose": "buy", "complete": True},
+            {"area": "Abu Dhabi", "purpose": "rent", "complete": True},
+        ],
+        "listings": [
+            {"id": "123", "title": "Marina apartment", "price_aed": price,
+             "purpose": "buy", "areas": ["Abu Dhabi", "Al Reem Island"]}
+        ],
+    }
 
 
 class ProviderTest(unittest.TestCase):
-    def test_provider_requests_share_the_rate_limit_across_areas_and_detail_checks(self):
-        provider = Bayut("fixture-key")
-        headers = Message()
-        headers["Retry-After"] = "120"
-        rate_limited = HTTPError("https://example.invalid", 429, "Limit", headers, None)
-        response = Mock()
-        response.__enter__ = Mock(return_value=response)
-        response.__exit__ = Mock(return_value=False)
-        response.read.return_value = b'{"success":true}'
-        provider.opener.open = Mock(side_effect=[rate_limited, response])
+    def test_one_file_read_covers_multiple_areas_and_preserves_empty_scope(self):
+        import json
 
-        with patch("tracker.provider.time.monotonic", return_value=1000):
-            with self.assertRaisesRegex(FeedError, "rate limit"):
-                provider.page("Abu Dhabi", "buy", 1)
-        with patch("tracker.provider.time.monotonic", return_value=1119):
-            with self.assertRaisesRegex(FeedError, "rate limit"):
-                provider.page("Dubai", "rent", 1)
-            with self.assertRaisesRegex(FeedError, "rate limit"):
-                provider.details("123", "buy")
-        self.assertEqual(provider.opener.open.call_count, 1)
-        with patch("tracker.provider.time.monotonic", return_value=1120):
-            self.assertEqual(provider.page("Dubai", "rent", 1), {"success": True})
-        self.assertEqual(provider.opener.open.call_count, 2)
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        path = folder / "properties.json"
+        path.write_text(json.dumps(feed_fixture()))
+        feed = ListingFeed(str(path), at(12))
+        self.assertFalse(feed.scan("Abu Dhabi", "buy").complete)
+        path.unlink()
+        self.assertEqual(feed.scan("Al Reem Island", "buy").listings[0].external_id, "123")
+        self.assertTrue(feed.scan("Abu Dhabi", "rent").complete)
+        self.assertEqual(feed.scan("Abu Dhabi", "rent").listings, ())
+        with self.assertRaisesRegex(FeedError, "does not cover"):
+            feed.scan("Dubai", "buy")
 
-    def test_retry_after_accepts_http_dates_and_falls_back_for_bad_headers(self):
-        self.assertEqual(retry_delay("Sat, 12 Dec 2026 04:10:00 GMT", at(12)), 600)
-        self.assertEqual(retry_delay("unexpected", at(12)), 900)
+    def test_rejects_old_future_and_ambiguous_listing_data(self):
+        with self.assertRaisesRegex(FeedError, "today in Abu Dhabi"):
+            parse_feed(feed_fixture(), at(12, 20))
+        with self.assertRaisesRegex(FeedError, "timestamp"):
+            parse_feed(feed_fixture(13), at(12))
+        duplicate = feed_fixture()
+        duplicate["listings"].append(dict(duplicate["listings"][0], price_aed=1))
+        with self.assertRaisesRegex(FeedError, "invalid coverage or listing"):
+            parse_feed(duplicate, at(12))
 
-    def test_overlap_across_pages_is_deduplicated_and_coverage_is_a_sample(self):
-        provider = FixtureBayut([
-            source_page(1, 2, 4, [("1", 100), ("2", 200)]),
-            source_page(2, 2, 4, [("2", 200), ("3", 300)]),
-        ])
-        scan = provider.scan("Abu Dhabi", "buy")
-        self.assertFalse(scan.complete)
-        self.assertEqual([item.external_id for item in scan.listings], ["1", "2", "3"])
+    def test_repeat_rows_share_one_listing_per_scope(self):
+        feed = feed_fixture()
+        feed["listings"].append(dict(feed["listings"][0], areas=["Abu Dhabi"]))
+        parsed = parse_feed(feed, at(12))
+        self.assertEqual(len(parsed.scan("Abu Dhabi", "buy").listings), 1)
+        self.assertEqual(len(parsed.scan("Al Reem Island", "buy").listings), 1)
 
-    def test_price_conflict_and_missing_id_cannot_be_saved_as_observations(self):
-        conflict = FixtureBayut([
-            source_page(1, 2, 2, [("1", 100)]),
-            source_page(2, 2, 2, [("1", 200)]),
-        ])
-        missing = FixtureBayut([source_page(1, 1, 1, [(None, 100)])])
-        with self.assertRaisesRegex(FeedError, "changed price"):
-            conflict.scan("Abu Dhabi", "buy")
-        with self.assertRaisesRegex(FeedError, "stable Bayut ID"):
-            missing.scan("Abu Dhabi", "buy")
-
-    def test_empty_is_complete_but_a_page_limit_is_a_sample(self):
-        empty = FixtureBayut([source_page(1, 0, 0, [])]).scan("Abu Dhabi", "rent")
-        limited = FixtureBayut([source_page(1, 2, 2, [("1", 100)])], max_pages=1).scan("Abu Dhabi", "rent")
-        self.assertTrue(empty.complete)
-        self.assertEqual(empty.listings, ())
-        self.assertFalse(limited.complete)
+    def test_keyless_feed_location(self):
+        self.assertEqual(feed_location("https://example.org/listings.json"), "https://example.org/listings.json")
+        for location in ("http://example.org/listings.json", "https://key@example.org/listings.json",
+                         "https://example.org/listings.json#fragment"):
+            with self.subTest(location=location), self.assertRaises(ValueError):
+                feed_location(location)
 
 
 class ScannerServiceTest(unittest.TestCase):
-    def test_replacing_a_key_restarts_the_scanner_and_preserves_history(self):
+    def test_service_launches_keyless_standalone_scanner(self):
         self.enterContext(patch("tracker.service.sys.platform", "linux"))
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        app, data = root / "app", root / "data"
-        (app / "plugins").mkdir(parents=True)
-        calls = []
-
-        def run(command, check, input=None):
-            self.assertTrue(check)
-            calls.append(command)
-            if command[0] == "systemd-creds":
-                Path(command[-1]).write_bytes(b"encrypted:" + input)
-
-        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(root), "SOVRA_HOUSING_API_KEY": "old-key"}):
-            with patch("tracker.service.subprocess.run", side_effect=run):
-                install(data, app, PLUGIN_ID, 10, 6)
-                encrypted = data / "housing-api-key.cred"
-                self.assertEqual(encrypted.read_bytes(), b"encrypted:old-key")
-                database = data / "housing.sqlite3"
-                database.write_bytes(b"existing listing history")
-                with patch.dict(os.environ, {"SOVRA_HOUSING_API_KEY": "new-key"}):
-                    install(data, app, PLUGIN_ID, 10, 6, replace_key=True)
-            self.assertEqual(calls[-1], ["systemctl", "--user", "restart", SERVICE])
-            self.assertEqual(encrypted.read_bytes(), b"encrypted:new-key")
-            self.assertEqual(database.read_bytes(), b"existing listing history")
-            with patch("tracker.service.subprocess.run", side_effect=subprocess.CalledProcessError(1, "systemd-creds")):
-                with self.assertRaises(subprocess.CalledProcessError):
-                    install(data, app, PLUGIN_ID, 10, 6, replace_key=True)
-            self.assertEqual(encrypted.read_bytes(), b"encrypted:new-key")
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(root)}):
+            with patch("tracker.service.subprocess.run") as systemctl:
+                install(root / "data", None, PLUGIN_ID, "https://example.org/listings.json")
+        unit_path = root / "systemd" / "user" / SERVICE
+        unit = unit_path.read_text()
+        self.assertIn('"run" "--feed" "https://example.org/listings.json"', unit)
+        self.assertNotIn("LoadCredential", unit)
+        self.assertEqual(systemctl.call_args.args[0], ["systemctl", "--user", "enable", "--now", SERVICE])
 
 
 if __name__ == "__main__":

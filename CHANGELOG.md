@@ -2,11 +2,10 @@
 
 ## [Unreleased]
 
-- Replace an expired key and restart the Linux scanner while keeping listing history.
+- Run the daily scanner and local browser dashboard with free software and a keyless listing feed.
 - Count asking-price changes in every watched area that sees them while keeping one listing history.
 - Preserve scan trends and recent listing price changes in large dashboard snapshots.
 - Show missing daily scans separately from an inactive scanner.
-- Wait for the listing provider's retry window across all watches after a rate limit.
 - Pause the connected scanner when the housing plugin is switched off in Sovra.
 - Follow sale or annual rent asking prices in an area with a daily companion scanner.
 - Keep one record for each listing and record new price observations only when the asking price changes.
