@@ -276,6 +276,11 @@
     const idle = ready && !busy && !checking;
     const canCheck = !standalone && typeof window.sovra?.callTool === "function";
     byId("market-title").textContent = watch ? titled(watch) : "Asking prices";
+    const canSchedule = !standalone && typeof window.sovra?.prepareDailySchedule === "function";
+    byId("watch-schedule").hidden = !canSchedule;
+    byId("watch-schedule").disabled = !idle;
+    byId("market-schedule").hidden = !canSchedule || !watch?.saved;
+    byId("market-schedule").disabled = !idle;
     const pause = byId("watch-pause");
     pause.hidden = !watch?.saved;
     pause.disabled = !idle;
@@ -517,6 +522,31 @@
   byId("listing-more").addEventListener("click", () => { shown = Math.max(PAGE, shown) + PAGE; renderListings(); });
   byId("chart-range").addEventListener("change", render);
   byId("listing-filter").addEventListener("input", renderListings);
+  async function scheduleDaily(area, purpose) {
+    say("");
+    const message = await window.SovraHousingWorkspace.updateWatch(area, purpose, true);
+    if (!message.startsWith("Daily tracking requested")) {
+      say(message);
+      return;
+    }
+    const label = purpose === "buy" ? " sale prices" : " rent prices";
+    const name = Array.from(area).slice(0, 120 - label.length).join("") + label;
+    try {
+      await sovra.prepareDailySchedule(name, "check_prices", { area, purpose });
+    } catch (error) {
+      say(error.message || "Sovra could not open the schedule form.");
+    }
+  }
+
+  byId("watch-schedule").addEventListener("click", () => {
+    const field = byId("watch-area");
+    const area = (field.value || field.placeholder).normalize("NFKC").trim().replace(/\s+/gu, " ");
+    scheduleDaily(area, byId("watch-purpose").value);
+  });
+  byId("market-schedule").addEventListener("click", () => {
+    const watch = watches().get(watchSelect.value);
+    if (watch?.saved) scheduleDaily(watch.area, watch.purpose);
+  });
   byId("watch-add").addEventListener("click", async () => {
     const field = byId("watch-area");
     const purpose = byId("watch-purpose").value;
@@ -548,7 +578,13 @@
     byId("watch-add").click();
   });
   byId("watch-area").addEventListener("keydown", (event) => {
-    if (event.key === "Enter") byId("watch-add").click();
+    if (event.key !== "Enter") return;
+    const request = window.SovraHousing.dailyRequest(event.target.value);
+    if (request && typeof window.sovra?.prepareDailySchedule === "function") {
+      scheduleDaily(request.area, request.purpose);
+    } else {
+      byId("watch-add").click();
+    }
   });
   byId("watch-pause").addEventListener("click", async () => {
     const watch = watches().get(watchSelect.value);

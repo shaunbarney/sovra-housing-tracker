@@ -37,6 +37,7 @@ class Host:
         self.market = None
         self.calls = []
         self.tool_results = []
+        self.schedule_drafts = []
 
     async def request(self, _source, message):
         request = json.loads(message)
@@ -46,6 +47,9 @@ class Host:
         action = request["action"]
         if action["type"] == "read_snapshot":
             return dict(reply, status="ok", value=self.snapshot)
+        if action["type"] == "prepare_daily_schedule":
+            self.schedule_drafts.append(copy.deepcopy(action))
+            return dict(reply, status="ok", value={"review": True})
         if action["type"] == "read_tool_results":
             return dict(reply, status="ok", value=[row for row in self.tool_results if row["sequence"] > action["after"]])
         if action["type"] == "call_tool":
@@ -233,6 +237,26 @@ async def one_click(browser, bridge, policy, screenshot):
     print("One click checks prices, a new day checks by itself, and every width fits.")
 
 
+async def daily_schedule_form(browser, bridge, policy):
+    host = Host()
+    context, page, errors, unexpected = await open_page(browser, host, bridge, policy)
+    try:
+        await page.locator("#watch-area").fill("Track Saadiyat Island for rent daily")
+        await page.locator("#watch-area").press("Enter")
+        await expect(page.locator("#status")).to_have_text("Saved")
+        await page.wait_for_function("document.querySelector('#market-title').textContent.includes('Saadiyat Island')")
+        assert host.value["daily_watches"] == [{"area": "Saadiyat Island", "purpose": "rent", "active": True}]
+        assert host.schedule_drafts == [{
+            "type": "prepare_daily_schedule", "name": "Saadiyat Island rent prices",
+            "tool": "check_prices", "arguments": {"area": "Saadiyat Island", "purpose": "rent"},
+        }]
+        assert not host.calls
+        assert not errors, errors
+        assert not unexpected, unexpected
+    finally:
+        await context.close()
+
+
 async def scheduled_history(browser, bridge, policy):
     area = "Saadiyat Island"
     active = {"area": area, "purpose": "buy", "active": True}
@@ -275,6 +299,8 @@ async def run(log_dir, screenshot):
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(headless=True)
         try:
+            if "prepareDailySchedule" in bridge:
+                await daily_schedule_form(browser, bridge, policy)
             await scheduled_history(browser, bridge, policy)
             host = Host()
             context, page, errors, unexpected = await open_page(browser, host, bridge, policy)

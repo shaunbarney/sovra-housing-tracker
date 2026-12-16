@@ -5,9 +5,9 @@
   "entry": "workspace/index.html",
   "state_version": 1,
   "assets": {
-    "workspace/app.js": "8d2f4a12adc961305c1a441dbb085218247676dac7dea63636e2ecba19b2a2cd",
-    "workspace/dashboard.js": "ccba5688765bd7ecdce8f9a9676d4d5575b70c8923524d817e5a5bc050482f05",
-    "workspace/index.html": "c48edf9cd5da99e767ed903a5525f26b60c8ac0e514d2c1e87f3dda95d508161",
+    "workspace/app.js": "46c041d33f288edf6da364667fec403bc3f9e06e5d1c621b111318952841304d",
+    "workspace/dashboard.js": "068d90610d8b728a54f895956c76e59a2684c07f237865c3893bc4b7ee602a44",
+    "workspace/index.html": "2540dc44ef45b6924623073b18b73e3ea0af19f82728c3fc95a79e33a49e9db9",
     "workspace/styles.css": "125322a0e5b97c0e4a026aea4321f8747df80a2335f4d76aba5b00cbca29787f"
   }
 }

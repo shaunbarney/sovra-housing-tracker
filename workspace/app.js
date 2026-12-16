@@ -387,6 +387,17 @@
     return "Recommendation: " + recommendation.subject + ". " + recommendation.reason;
   }
 
+  function dailyRequest(text) {
+    const match = String(text).trim().match(/^track\s+(?:the\s+)?(?:area\s+)?(.+)$/iu);
+    if (!match) return null;
+    const details = match[1].replace(/[.!?]+$/, "").replace(/\s+(?:every day|daily)$/i, "");
+    if (/^(?:property|home)\s+/iu.test(details) || /\s(?:value|at)\s+[\d,]+$/iu.test(details)) return null;
+    const purpose = /\s+for rent$/i.test(details) ? "rent" : "buy";
+    const area = cleanArea(details.replace(/\s+for (?:rent|sale)$/i, "")
+      .replace(/\s+(?:every day|daily)$/i, ""));
+    return area ? { area, purpose } : null;
+  }
+
   function apply(book, text) {
     const trimmed = String(text).trim();
     const property = stripPrefix(trimmed, "save property");
@@ -397,14 +408,8 @@
     if (area !== null) return saveArea(book, area);
     const trackedArea = stripPrefix(trimmed, "track area");
     if (trackedArea !== null && / (value|at) /i.test(trackedArea)) return saveArea(book, trackedArea);
-    const daily = trimmed.match(/^track\s+(?:the\s+)?(?:area\s+)?(.+)$/iu);
-    if (daily) {
-      const details = daily[1].replace(/[.!?]+$/, "").replace(/\s+(?:every day|daily)$/i, "");
-      const purpose = /\s+for rent$/i.test(details) ? "rent" : "buy";
-      const areaName = details.replace(/\s+for (?:rent|sale)$/i, "")
-        .replace(/\s+(?:every day|daily)$/i, "");
-      return setWatch(book, areaName, purpose, true);
-    }
+    const daily = dailyRequest(trimmed);
+    if (daily) return setWatch(book, daily.area, daily.purpose, true);
     const lower = asciiLower(trimmed);
     if (
       lower.startsWith("find") ||
@@ -426,6 +431,7 @@
     recommendationFor: recommendationFor,
     watchKey: watchKey,
     setWatch: setWatch,
+    dailyRequest: dailyRequest,
     recordCheck: recordCheck,
     recordScheduledChecks: recordScheduledChecks,
     removeWatch: removeWatch,

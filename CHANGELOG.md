@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Set up daily scans from the housing tracker with a prefilled Sovra schedule.
+
 - Keep price checks within the requested area when a source silently widens a search.
 - Bring scans from Sovra Schedules into the chart and listing history after reopening.
 - **Check prices with one click.** Type an area or press Abu Dhabi and the page looks up today's asking prices itself. No scanner, feed file or terminal needed.
