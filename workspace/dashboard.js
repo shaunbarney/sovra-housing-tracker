@@ -200,9 +200,8 @@
     let message = "";
     if (checking) message = "Looking up prices in " + checking + "…";
     else if (watch?.own && successful) {
-      message = "Checked " + when + " on " + (watch.listings[0]?.source || "Listint") + ". " + (watch.active
-        ? "Open this page on another day and it checks again by itself."
-        : "Paused, so it will not check again by itself.");
+      message = "Checked " + when + " on " + (watch.listings[0]?.source || "Listint") + ".";
+      if (!watch.active) message += " Paused in this tracker.";
       if (successful.status === "sample") message += " There are more homes than it can read, so this is a part of them.";
     } else if (watch && !watch.active) message = "Paused. Earlier checks are kept.";
     else if (latest?.status === "failed") {
@@ -255,12 +254,17 @@
       const time = Date.parse(run.day);
       return time > latestDay - days * DAY && Number.isFinite(run.median_price);
     });
-    byId("chart-note").textContent = pointRuns.length
-      ? (purpose === "rent" ? "AED for a year's rent. " : "AED. ") + "Half of the homes ask more than this and half ask less." +
-        (pointRuns.some((run) => run.status === "sample") ? " Hollow points cover only part of the homes." : "")
-      : "";
-    // One point is not a trend: say what to do instead of drawing an empty chart.
-    byId("chart-panel").hidden = runs.length < 2;
+    const units = purpose === "rent" ? "AED for a year's rent." : "AED.";
+    const range = byId("chart-range");
+    range.closest("label").hidden = runs.length < 2;
+    const coverage = pointRuns.some((run) => run.status === "sample")
+      ? " Hollow points cover part of the homes listed by the source." : "";
+    byId("chart-note").textContent = pointRuns.length === 1
+      ? units + " One daily price recorded. Later checks add points here." + coverage
+      : pointRuns.length > 1
+        ? units + " Each point shows the median asking price for that day." + coverage
+        : "There are no prices to chart in this range.";
+    byId("chart-panel").hidden = runs.length === 0;
     chart.hidden = pointRuns.length === 0;
     const dates = byId("chart-dates");
     const labels = pointRuns.length ? [pointRuns[0].day] : [];
@@ -319,9 +323,9 @@
     }
     renderChart(runs, watch.purpose);
     byId("scan-history").replaceChildren(...runs.slice().reverse().map((run) => {
-      const coverage = run.status === "failed" ? "Did not work" : run.status === "sample" ? "Part of the homes" : "Every home";
+      const coverage = run.status === "failed" ? "Did not work" : run.status === "sample" ? "Part of the homes" : "Full check";
       const details = run.status === "failed" ? (typeof run.error === "string" ? run.error : "")
-        : number.format(run.observed) + (run.total > run.observed ? " of " + number.format(run.total) : "") + " homes" +
+        : number.format(run.observed) + (run.total > run.observed ? " of " + number.format(run.total) : "") + (run.total === 1 && run.observed === 1 ? " home" : " homes") +
           (Number.isFinite(run.median_price) ? " · typical " + money.format(run.median_price) : "") +
           (validCount(run.detail_count) && run.detail_count > 0 ? " · " + run.detail_count + " earlier listings checked" : "") +
           (typeof run.detail_error === "string" ? " · Earlier listing checks stopped. " + run.detail_error : "");

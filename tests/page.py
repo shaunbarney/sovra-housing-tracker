@@ -168,7 +168,9 @@ async def one_click(browser, bridge, policy, screenshot):
         assert host.calls[0]["arguments"] == {"area": "Abu Dhabi", "purpose": "buy"}
         await expect(page.locator("#market-metrics")).to_contain_text("1,775,000")
         await expect(page.locator("#market-metrics")).to_contain_text("30")
-        await expect(page.locator("#chart-panel")).to_be_hidden()
+        await expect(page.locator("#price-chart")).to_be_visible()
+        await expect(page.locator("#chart-note")).to_contain_text("One daily price recorded")
+        await expect(page.locator("#chart-range")).to_be_hidden()
         await expect(page.locator("#snapshot-status")).to_contain_text("Checked today on Listint")
         await expect(page.locator("#market-listings > li")).to_have_count(12)
         await page.get_by_role("button", name="Show more homes").click()

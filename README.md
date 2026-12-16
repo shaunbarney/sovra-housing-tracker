@@ -20,7 +20,8 @@ In the workspace, enter an area, choose **Buy** or **Rent**, and select **Track
 daily**. Sovra fills in a task in **Schedules**. Review the time and choose
 **Save schedule**. For an area you already follow, use **Schedule daily**
 beside its name. You can also type **Track Abu Dhabi daily** in the Area box
-and press Enter. Keep Sovra running at the scheduled time.
+and press Enter. Keep Sovra running at the scheduled time. The chart starts with the first saved
+price and adds a point for each day with prices.
 
 For manual setup, on Sovra builds with **Run a plugin tool**, use this prompt in a daily schedule
 to check Saadiyat Island with the workspace closed:

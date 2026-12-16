@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Show the first saved price in the chart and make each scan available from the start.
+
 - Set up daily scans from the housing tracker with a prefilled Sovra schedule.
 
 - Keep price checks within the requested area when a source silently widens a search.
