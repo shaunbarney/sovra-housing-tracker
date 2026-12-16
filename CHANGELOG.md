@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- See all tracked areas with their latest asking prices and switch directly between their charts.
+
 - Show the first saved price in the chart and make each scan available from the start.
 
 - Set up daily scans from the housing tracker with a prefilled Sovra schedule.

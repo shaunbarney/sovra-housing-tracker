@@ -262,7 +262,8 @@ async def daily_schedule_form(browser, bridge, policy):
 async def scheduled_history(browser, bridge, policy):
     area = "Saadiyat Island"
     active = {"area": area, "purpose": "buy", "active": True}
-    host = Host({"daily_watches": [active]})
+    second = {"area": "Yas Island", "purpose": "rent", "active": True}
+    host = Host({"daily_watches": [active, second]})
     end = datetime(2026, 12, 16, 9, tzinfo=timezone.utc)
     for sequence, day, price in [(1, 15, 1_700_000), (2, 16, 1_600_000)]:
         host.tool_results.append({
@@ -271,6 +272,12 @@ async def scheduled_history(browser, bridge, policy):
             "finished_ms": int(end.replace(day=day).timestamp() * 1000),
             "output": market({3750: price}),
         })
+    host.tool_results.append({
+        "sequence": 3, "tool": "check_prices",
+        "arguments": {"area": second["area"], "purpose": second["purpose"]},
+        "finished_ms": int(end.timestamp() * 1000),
+        "output": market({3750: 120_000}),
+    })
     for _ in range(2):
         context, page, errors, unexpected = await open_page(browser, host, bridge, policy, end)
         try:
@@ -278,14 +285,25 @@ async def scheduled_history(browser, bridge, policy):
             await expect(page.locator("#price-chart")).to_be_visible()
             await expect(page.locator("#market-listings > li")).to_have_count(1)
             await expect(page.locator("#market-listings > li").first).to_contain_text("Down AED 100,000")
-            assert host.value["tool_result_sequence"] == 2
+            yas = page.get_by_role("button", name=re.compile("Yas Island · to rent"))
+            saadiyat = page.get_by_role("button", name=re.compile("Saadiyat Island · for sale"))
+            await expect(yas).to_contain_text("120,000")
+            await expect(saadiyat).to_contain_text("1,600,000")
+            await yas.click()
+            await expect(yas).to_have_attribute("aria-pressed", "true")
+            await expect(page.locator("#market-title")).to_have_text("Yas Island · to rent")
+            await expect(page.locator("#scan-history li")).to_have_count(1)
+            await expect(page.locator("#market-listings > li").first).to_contain_text("120,000")
+            await saadiyat.click()
+            await expect(page.locator("#market-listings > li").first).to_contain_text("Down AED 100,000")
+            assert host.value["tool_result_sequence"] == 3
             assert not host.calls
             assert not errors, errors
             assert not unexpected, unexpected
         finally:
             await context.close()
     assert len(host.writes) == 1
-    print("Two closed-workspace scans became two chart points and one home after reopening twice.")
+    print("Two tracked areas kept separate history after reopening twice. Saadiyat showed two chart points and one home with its price change.")
 
 
 async def run(log_dir, screenshot):
@@ -331,7 +349,7 @@ async def run(log_dir, screenshot):
                 await expect(page.locator("#status")).to_have_text("")
                 await expect(page.locator("#housing-chat-input")).to_have_value("")
                 await send(page, "track Abu Dhabi daily")
-                await expect(page.locator("#watch-select option")).to_have_text("Abu Dhabi · for sale")
+                await expect(page.locator("#watch-list button")).to_contain_text(["Abu Dhabi · for sale"])
                 await expect(page.locator("#snapshot-status")).to_contain_text("Not checked yet")
                 property_text = await page.locator("#housing-property-oak-cottage").inner_text()
                 recommendation = await page.locator("#housing-recommendation").inner_text()

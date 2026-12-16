@@ -39,11 +39,15 @@
       <button id="housing-retry" type="button" hidden>Try saving again</button>
     </section>
 
+    <section id="watch-overview" class="panel" aria-labelledby="watch-overview-title" hidden>
+      <h2 id="watch-overview-title">Tracked areas</h2>
+      <ul id="watch-list"></ul>
+    </section>
+
     <section id="market" class="panel" aria-labelledby="market-title" hidden>
       <div class="heading">
         <h2 id="market-title">Asking prices</h2>
         <div class="actions">
-          <label id="watch-picker" for="watch-select"><span class="sr-only">Area to show</span><select id="watch-select" disabled></select></label>
           <button id="snapshot-refresh" type="button" hidden>Check again</button>
           <button id="market-schedule" type="button" hidden>Schedule daily</button>
           <button id="watch-pause" type="button" hidden>Pause</button>

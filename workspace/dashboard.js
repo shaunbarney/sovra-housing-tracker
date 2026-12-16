@@ -9,7 +9,9 @@
   const date = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeZone: "Asia/Dubai" });
   const number = new Intl.NumberFormat("en-AE");
   const chart = byId("price-chart");
-  const watchSelect = byId("watch-select");
+  const watchList = byId("watch-list");
+  const watchCards = new Map();
+  let selectedWatch = "";
   let savedWatches = [];
   let snapshot = null;
   let ready = false;
@@ -226,25 +228,45 @@
     if (status.textContent !== message) status.textContent = message;
   }
 
-  function updateSelect(entries) {
-    const last = watchSelect.value;
-    const options = [];
+  function renderWatchList(entries) {
+    if (!entries.has(selectedWatch)) selectedWatch = entries.keys().next().value || "";
+    for (const [id, card] of watchCards) {
+      if (entries.has(id)) continue;
+      card.row.remove();
+      watchCards.delete(id);
+    }
     for (const [id, watch] of entries) {
-      const option = make("option", titled(watch));
-      option.value = id;
-      options.push(option);
+      let card = watchCards.get(id);
+      if (!card) {
+        const row = make("li");
+        const button = make("button");
+        button.type = "button";
+        const title = make("strong");
+        const price = make("span");
+        const status = make("span", undefined, "muted");
+        button.append(title, price, status);
+        button.addEventListener("click", () => {
+          selectedWatch = id;
+          shown = 0;
+          render();
+        });
+        row.append(button);
+        watchList.append(row);
+        card = { row, button, title, price, status };
+        watchCards.set(id, card);
+      }
+      const latest = watch.runs?.at(-1);
+      const priced = watch.runs?.findLast((run) => run.status !== "failed" && Number.isFinite(run.median_price));
+      card.title.textContent = titled(watch);
+      card.price.textContent = priced ? money.format(priced.median_price) + (watch.purpose === "rent" ? " / year" : "") : "No price yet";
+      card.status.textContent = watch.active === false ? "Paused"
+        : latest?.status === "failed" ? "Last check failed"
+        : latest?.seen ? "Last checked " + formatDate(latest.seen) : "Waiting for first check";
+      card.button.setAttribute("aria-pressed", String(id === selectedWatch));
     }
-    const unchanged = options.length === watchSelect.options.length &&
-      options.every((option, i) => option.value === watchSelect.options[i].value &&
-        option.text === watchSelect.options[i].text);
-    if (!unchanged) {
-      watchSelect.replaceChildren(...options);
-      if (entries.has(last)) watchSelect.value = last;
-    }
-    watchSelect.disabled = options.length === 0;
-    byId("watch-picker").hidden = options.length < 2;
-    byId("market").hidden = options.length === 0 && !checking;
-    byId("ideas").hidden = options.length > 0;
+    byId("watch-overview").hidden = entries.size === 0;
+    byId("market").hidden = entries.size === 0 && !checking;
+    byId("ideas").hidden = entries.size > 0;
   }
 
   function renderChart(runs, purpose) {
@@ -275,8 +297,8 @@
 
   function render() {
     const entries = watches();
-    updateSelect(entries);
-    const watch = entries.get(watchSelect.value);
+    renderWatchList(entries);
+    const watch = entries.get(selectedWatch);
     const idle = ready && !busy && !checking;
     const canCheck = !standalone && typeof window.sovra?.callTool === "function";
     byId("market-title").textContent = watch ? titled(watch) : "Asking prices";
@@ -344,7 +366,7 @@
   }
 
   function renderListings() {
-    const watch = watches().get(watchSelect.value);
+    const watch = watches().get(selectedWatch);
     const query = byId("listing-filter").value.toLowerCase().trim();
     const latest = (watch?.runs || []).findLast((run) => run.status !== "failed")?.seen;
     const listings = (watch?.listings || []).filter((item) =>
@@ -497,7 +519,7 @@
         failure = "";
         liveData = data;
         if (changed) render();
-        else updateStatus(watches().get(watchSelect.value));
+        else updateStatus(watches().get(selectedWatch));
       } else if (snapshot || failure) {
         snapshot = null;
         failure = "";
@@ -521,7 +543,6 @@
   }, { once: true });
   window.addEventListener("sovra-theme", draw);
   new ResizeObserver(draw).observe(chart);
-  watchSelect.addEventListener("change", () => { shown = 0; render(); });
   byId("listing-sort").addEventListener("change", renderListings);
   byId("listing-more").addEventListener("click", () => { shown = Math.max(PAGE, shown) + PAGE; renderListings(); });
   byId("chart-range").addEventListener("change", render);
@@ -548,7 +569,7 @@
     scheduleDaily(area, byId("watch-purpose").value);
   });
   byId("market-schedule").addEventListener("click", () => {
-    const watch = watches().get(watchSelect.value);
+    const watch = watches().get(selectedWatch);
     if (watch?.saved) scheduleDaily(watch.area, watch.purpose);
   });
   byId("watch-add").addEventListener("click", async () => {
@@ -571,7 +592,7 @@
       say(message);
       if (!message.startsWith("Daily tracking requested")) return;
     }
-    watchSelect.value = key({ area, purpose });
+    selectedWatch = key({ area, purpose });
     field.value = "";
     shown = 0;
     render();
@@ -591,7 +612,7 @@
     }
   });
   byId("watch-pause").addEventListener("click", async () => {
-    const watch = watches().get(watchSelect.value);
+    const watch = watches().get(selectedWatch);
     if (!watch?.saved) return;
     await window.SovraHousingWorkspace.updateWatch(watch.area, watch.purpose, !watch.active);
     say("");
@@ -601,7 +622,7 @@
   const calm = () => { remove.textContent = "Remove"; };
   remove.addEventListener("blur", calm);
   remove.addEventListener("click", async () => {
-    const watch = watches().get(watchSelect.value);
+    const watch = watches().get(selectedWatch);
     if (!watch?.saved) return;
     if (remove.textContent === "Remove") {
       remove.textContent = "Remove and forget its history?";
@@ -635,7 +656,7 @@
       liveData = "";
       render();
     }
-    const watch = watches().get(watchSelect.value);
+    const watch = watches().get(selectedWatch);
     await refresh();
     await syncScheduledChecks();
     if (watch && !standalone && typeof window.sovra?.callTool === "function") say(await check(watch));
