@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- See all tracked areas with their latest asking prices and switch directly between their charts.
+- See all tracked areas with their latest asking prices and switch directly between their charts. Screen readers announce the area, price and check status separately.
 
 - Show the first saved price in the chart and make each scan available from the start.
 

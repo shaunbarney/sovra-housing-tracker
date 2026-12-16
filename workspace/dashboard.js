@@ -262,6 +262,7 @@
       card.status.textContent = watch.active === false ? "Paused"
         : latest?.status === "failed" ? "Last check failed"
         : latest?.seen ? "Last checked " + formatDate(latest.seen) : "Waiting for first check";
+      card.button.setAttribute("aria-label", [card.title.textContent, card.price.textContent, card.status.textContent].join(". "));
       card.button.setAttribute("aria-pressed", String(id === selectedWatch));
     }
     byId("watch-overview").hidden = entries.size === 0;
