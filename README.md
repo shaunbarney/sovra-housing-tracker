@@ -10,20 +10,29 @@ prices move. Works inside Sovra with nothing else to install.
 2. Review what it asks for, choose **Allow and turn on**, then **Open workspace**.
 3. Type an area, or press **Abu Dhabi**, and choose **Check prices**.
 
-You see the typical asking price, every home it found, and a **Save** button beside
-each one. Open the page again on another day and it checks again by itself, so a
-price history builds up. **Pause** stops that; **Remove** forgets an area.
+The workspace shows the typical asking price, the listings returned by the
+source, and a **Save** button beside each one. It checks active watches once
+per day on opening. **Tracked areas** shows each watch's most recent price and
+check status. Select a card to see that area's chart and listing history.
+You can follow up to 12 area and listing-type combinations.
 
 In chat you can also ask *"What do homes cost on Al Reem Island?"*.
 
-In the workspace, enter an area, choose **Buy** or **Rent**, and select **Track
-daily**. Sovra fills in a task in **Schedules**. Review the time and choose
-**Save schedule**. For an area you already follow, use **Schedule daily**
-beside its name. You can also type **Track Abu Dhabi daily** in the Area box
-and press Enter. Keep Sovra running at the scheduled time. The chart starts with the first saved
-price and adds a point for each day with prices. Under **Tracked areas**,
-select an area to see its own chart and listings. Each card shows the latest
-recorded typical price and check status.
+### Schedule a daily check
+
+Background checks require a Sovra build with **Run a plugin tool** and support
+for saved tool results. The **Track daily** and **Schedule daily** buttons
+also require support for schedule setup from a workspace. This integration
+has been tested in a Sovra development build.
+
+Enter an area, choose **Buy** or **Rent**, and select **Track daily**. Review
+the time in **Schedules** and choose **Save schedule**. Use **Schedule daily**
+beside an existing watch to set up its task. You can also type
+**Track Abu Dhabi daily** in the Area box and press Enter.
+
+Keep Sovra running at the scheduled time. The workspace can be closed, and
+the next time you open it the result appears in the chart and listing history.
+To stop background checks, pause the task in **Schedules**.
 
 For manual setup, on Sovra builds with **Run a plugin tool**, use this prompt in a daily schedule
 to check Saadiyat Island with the workspace closed:
