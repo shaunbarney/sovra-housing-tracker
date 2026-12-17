@@ -510,8 +510,14 @@
         saved: new Set(book.properties.map(function (property) { return property.id; })),
       },
     }));
-    // Every change here is saved at once, so leaving only risks a failed save.
-    if (typeof sovra.setUnsaved === "function") sovra.setUnsaved(saveFailed || busy);
+    reportUnsaved();
+  }
+
+  // Every change here is saved at once, so leaving only risks a failed save or a
+  // home that is typed but not added yet.
+  function reportUnsaved() {
+    if (typeof sovra.setUnsaved !== "function") return;
+    sovra.setUnsaved(saveFailed || busy || byId("housing-chat-input").value.trim() !== "");
   }
 
   function applyDraft(action) {
@@ -613,6 +619,7 @@
   byId("housing-chat-send").addEventListener("click", function () {
     submitLine(byId("housing-chat-input").value);
   });
+  byId("housing-chat-input").addEventListener("input", reportUnsaved);
   byId("housing-chat-input").addEventListener("keydown", function (event) {
     if (event.key === "Enter") {
       event.preventDefault();

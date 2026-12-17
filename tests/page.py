@@ -330,6 +330,14 @@ async def run(log_dir, screenshot):
                 await expect(page.locator("#housing-property-oak-cottage")).to_contain_text("Oak Cottage")
                 await expect(page.locator("#housing-property-oak-cottage")).to_contain_text("Riverside")
                 await expect(page.locator("#housing-property-oak-cottage")).to_contain_text("420,000")
+                # A home typed but not added is work Sovra must ask about before leaving.
+                field = page.locator("#housing-chat-input")
+                assert await page.evaluate("window.__sovraUnsaved()") is False
+                await field.evaluate("node => { node.closest('details').open = true }")
+                await field.fill("save property Elm")
+                assert await page.evaluate("window.__sovraUnsaved()") is True
+                await field.fill("")
+                assert await page.evaluate("window.__sovraUnsaved()") is False
                 await send(page, "recommend")
                 recommendation = await page.locator("#housing-recommendation").inner_text()
                 assert "Oak Cottage" in recommendation, recommendation

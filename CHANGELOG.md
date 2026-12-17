@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Sovra asks before you leave with a home typed but not added.
+- Boxes and buttons have an outline you can see in both themes.
+
 - See all tracked areas with their latest asking prices and switch directly between their charts. Screen readers announce the area, price and check status separately.
 
 - Show the first saved price in the chart and make each scan available from the start.

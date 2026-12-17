@@ -43,7 +43,7 @@ button, input, select {
   line-height: 1.25;
   color: inherit;
   background-color: var(--sovra-background, Canvas);
-  border: 0.0625rem solid var(--sovra-border, GrayText);
+  border: 0.0625rem solid color-mix(in srgb, var(--sovra-foreground, CanvasText) 35%, transparent);
   border-radius: 0.5rem;
   height: 2.5rem;
   min-width: 0;
