@@ -75,7 +75,7 @@ def bridge_and_policy(harness):
     return bridge, policy
 
 
-async def open_page(browser, host, bridge, policy, now=None, device_scale_factor=1):
+async def open_page(browser, host, bridge, policy, now=None, device_scale_factor=1, slow=None):
     context = await browser.new_context(
         viewport={"width": 1280, "height": 820}, device_scale_factor=device_scale_factor
     )
@@ -95,6 +95,8 @@ async def open_page(browser, host, bridge, policy, now=None, device_scale_factor
             unexpected.append(route.request.url)
             await route.abort()
             return
+        if slow and path.endswith(slow):
+            await asyncio.sleep(1)
         mime = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
         await route.fulfill(
             body=(PLUGIN / path).read_bytes(),
@@ -150,6 +152,20 @@ async def fits(page, where):
     assert not sizes["out"], (where, sizes)
     if where[1] > 320:  # Buttons may wrap their words in the narrowest pane.
         assert len(set(sizes["row"])) == 1, (where, sizes)
+
+
+async def slow_second_script(browser, bridge, policy):
+    """On a phone dashboard.js can arrive after the saved data. The data must still be drawn."""
+    host = Host({"daily_watches": [{"area": "Abu Dhabi", "purpose": "buy", "active": True}]})
+    host.market = market({1: 1_000_000, 2: 1_200_000})
+    context, page, errors, _ = await open_page(browser, host, bridge, policy, slow="dashboard.js")
+    try:
+        await expect(page.locator("#watch-overview")).to_be_visible()
+        await expect(page.locator("#market-title")).to_have_text("Abu Dhabi · for sale")
+        assert not errors, errors
+    finally:
+        await context.close()
+    print("Saved areas appear even when the second script arrives late.")
 
 
 async def one_click(browser, bridge, policy, screenshot):
@@ -474,6 +490,7 @@ async def run(log_dir, screenshot):
                 await expect(page.locator("#snapshot-status")).to_contain_text("Opened from a file.")
                 assert not errors, errors
                 assert not unexpected, unexpected
+                await slow_second_script(browser, bridge, policy)
                 await one_click(browser, bridge, policy, screenshot)
                 print("Fixture scans while closed, price history, filtering, pause and 375 px dark layout verified.")
             finally:

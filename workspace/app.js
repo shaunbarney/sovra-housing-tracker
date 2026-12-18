@@ -627,7 +627,9 @@
     }
   });
 
-  (async function () {
+  // Both scripts are deferred, so this waits for dashboard.js. Data that arrives
+  // first, as it can on a phone, would be announced to nobody and never drawn.
+  document.addEventListener("DOMContentLoaded", async function () {
     try {
       const saved = await sovra.readState();
       revision = saved.revision;
@@ -648,5 +650,5 @@
       byId("error").textContent = error && error.message ? error.message : "The saved homes could not be read.";
       setStatus("Your saved homes are safe. Choose Reopen at the top to try again.");
     }
-  })();
+  });
 })();

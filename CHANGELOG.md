@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Your tracked areas and saved homes always appear when the page opens on a phone.
 - Sovra asks before you leave with a home typed but not added.
 - Boxes and buttons have an outline you can see in both themes.
 
