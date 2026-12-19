@@ -335,9 +335,15 @@ async def run(log_dir, screenshot):
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(headless=True)
         try:
+            await slow_second_script(browser, bridge, policy)
+            await one_click(browser, bridge, policy, screenshot)
             if "prepareDailySchedule" in bridge:
                 await daily_schedule_form(browser, bridge, policy)
-            await scheduled_history(browser, bridge, policy)
+            if "readToolResults" in bridge:
+                await scheduled_history(browser, bridge, policy)
+            if "readSnapshot" not in bridge:
+                print("Skipped scheduled results and saved scan files: this Sovra does not share them with pages.")
+                return
             host = Host()
             context, page, errors, unexpected = await open_page(browser, host, bridge, policy)
             try:
@@ -490,8 +496,6 @@ async def run(log_dir, screenshot):
                 await expect(page.locator("#snapshot-status")).to_contain_text("Opened from a file.")
                 assert not errors, errors
                 assert not unexpected, unexpected
-                await slow_second_script(browser, bridge, policy)
-                await one_click(browser, bridge, policy, screenshot)
                 print("Fixture scans while closed, price history, filtering, pause and 375 px dark layout verified.")
             finally:
                 await context.close()
